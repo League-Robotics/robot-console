@@ -1,7 +1,7 @@
 ---
 id: '030'
 title: Radio survey page and choosing a free channel for a robot
-status: executing
+status: done
 branch: sprint/030-radio-survey-page-and-choosing-a-free-channel-for-a-robot
 use-cases: []
 issues:

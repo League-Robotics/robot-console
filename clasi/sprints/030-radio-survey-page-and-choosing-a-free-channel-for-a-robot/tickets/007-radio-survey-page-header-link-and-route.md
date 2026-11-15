@@ -1,7 +1,7 @@
 ---
 id: '007'
 title: Radio Survey page, header link and route
-status: in-progress
+status: done
 use-cases:
 - SUC-001
 depends-on:
@@ -32,15 +32,15 @@ completes_issue: true
 
 ## Acceptance Criteria
 
-- [ ] `headerAction` renders outside the toggle button; clicking it does not toggle the
+- [x] `headerAction` renders outside the toggle button; clicking it does not toggle the
       group; existing `CollapsibleGroup` tests pass.
-- [ ] The link is on the front page group header and navigates to `/radio-survey`.
-- [ ] On load the page requests the map and draws ghost bars and robot labels from a
+- [x] The link is on the front page group header and navigates to `/radio-survey`.
+- [x] On load the page requests the map and draws ghost bars and robot labels from a
       `radio-map` message.
-- [ ] Pickers list only free bridges; Start is disabled until two different bridges are
+- [x] Pickers list only free bridges; Start is disabled until two different bridges are
       chosen; Start/Stop send the right messages.
-- [ ] A `survey-state` of running from the host disables Start and shows progress.
-- [ ] `available:false` shows the plain no-map message.
+- [x] A `survey-state` of running from the host disables Start and shows progress.
+- [x] `available:false` shows the plain no-map message.
 
 ## Testing
 

@@ -20,8 +20,7 @@ export function freeBridgeIds(store: RowsReader): string[] {
         l.transport === "mbregistry" &&
         l.deviceId !== null &&
         relayDevices.has(l.deviceId) &&
-        l.state === "connectable" &&
-        !l.userClosed &&
+        (l.state === "discovered" || l.state === "connectable") &&
         !busy.has(l.id),
     )
     .map((l) => l.id);
@@ -31,7 +30,7 @@ export function surveyRelayProblem(store: RowsReader, relayA: string, relayB: st
   if (relayA === relayB) return "choose two different bridges";
   const free = new Set(freeBridgeIds(store));
   for (const relay of [relayA, relayB]) {
-    if (!free.has(relay)) return `bridge ${relay} is not free: it must be a connectable radio bridge with no session and no lease`;
+    if (!free.has(relay)) return `bridge ${relay} is not free: it must be an idle radio bridge with no session and no lease`;
   }
   return null;
 }

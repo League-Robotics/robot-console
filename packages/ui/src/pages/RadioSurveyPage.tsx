@@ -32,8 +32,7 @@ export function freeBridges(devices: SnapshotDevice[], leasedLinkIds: ReadonlySe
 function isFree(link: SnapshotLink, leasedLinkIds: ReadonlySet<string>): boolean {
   return (
     link.transport === "mbregistry" &&
-    link.state === "connectable" &&
-    !link.userClosed &&
+    (link.state === "discovered" || link.state === "connectable") &&
     link.session === undefined &&
     !leasedLinkIds.has(link.id)
   );

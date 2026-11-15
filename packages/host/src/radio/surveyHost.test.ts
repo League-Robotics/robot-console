@@ -11,7 +11,7 @@ function rows(overrides: { links?: unknown[]; sessions?: unknown[]; relayLeases?
         ],
         links: [
           { id: "mbregistry-r1", deviceId: 1, transport: "mbregistry", address: {}, state: "connectable", userClosed: false },
-          { id: "mbregistry-r2", deviceId: 1, transport: "mbregistry", address: {}, state: "connectable", userClosed: false },
+          { id: "mbregistry-r2", deviceId: 1, transport: "mbregistry", address: {}, state: "discovered", userClosed: true },
           { id: "mbregistry-rob", deviceId: 2, transport: "mbregistry", address: {}, state: "connectable", userClosed: false },
           { id: "usb-r3", deviceId: 1, transport: "usb", address: {}, state: "connectable", userClosed: false },
         ],
@@ -23,11 +23,11 @@ function rows(overrides: { links?: unknown[]; sessions?: unknown[]; relayLeases?
 }
 
 describe("freeBridgeIds", () => {
-  it("lists connectable mbregistry relay links only", () => {
+  it("lists idle mbregistry relay links, a peer-owned or user-closed one included", () => {
     expect(freeBridgeIds(rows())).toEqual(["mbregistry-r1", "mbregistry-r2"]);
   });
 
-  it("drops a relay with a session, a lease, or a state other than connectable", () => {
+  it("drops a relay with a session, a lease, or a state that is not idle", () => {
     expect(freeBridgeIds(rows({ sessions: [{ linkId: "mbregistry-r1" }] }))).toEqual(["mbregistry-r2"]);
     expect(freeBridgeIds(rows({ relayLeases: [{ relayLinkId: "mbregistry-r2", owner: "sweep" }] }))).toEqual(["mbregistry-r1"]);
     const busy = rows();

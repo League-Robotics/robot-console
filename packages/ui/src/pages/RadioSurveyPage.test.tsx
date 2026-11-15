@@ -143,13 +143,13 @@ describe("RadioSurveyPage", () => {
     act(() =>
       socket.emitMessage(
         snapshot({
-          devices: [relay(1), relay(2), relay(3), relay(4, { state: "connected" }), relay(5, {}, "robot"), relay(6, { userClosed: true })],
+          devices: [relay(1), relay(2), relay(3), relay(4, { state: "connected" }), relay(5, {}, "robot"), relay(6, { state: "discovered", userClosed: true }), relay(7, { state: "stale" })],
           relays: [{ linkId: "mbregistry-3", lease: "sweep" }],
         }),
       ),
     );
     const values = Array.from(el.querySelectorAll<HTMLOptionElement>('[data-testid="survey-relay-a"] option')).map((o) => o.value);
-    expect(values).toEqual(["", "mbregistry-1", "mbregistry-2"]);
+    expect(values).toEqual(["", "mbregistry-1", "mbregistry-2", "mbregistry-6"]);
     const start = el.querySelector<HTMLButtonElement>('[data-testid="survey-start"]')!;
     expect(start.disabled).toBe(true);
     select(el, "survey-relay-a", "mbregistry-1");

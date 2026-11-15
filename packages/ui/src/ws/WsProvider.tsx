@@ -97,6 +97,7 @@ import type {
   LineMessage,
   ServerMessage,
   Snapshot,
+  RadioFreeMessage,
   SnapshotDevice,
   SnapshotLink,
   SnapshotRelay,
@@ -105,7 +106,14 @@ import type {
   WifiProvisionResultMessage,
 } from "@robot-console/host/src/wsMessages.js";
 import type { WireField } from "@robot-console/protocol";
-import type { RadioMap, SurveyState } from "@robot-console/host/src/radio/radioWire.js";
+import type {
+  AssignResult,
+  AssignStep,
+  RadioMap,
+  RadioMismatch,
+  RadioVerifyStatus,
+  SurveyState,
+} from "@robot-console/host/src/radio/radioWire.js";
 
 /** The latest notice the host sent with no `linkId`; `id` counts them so a
  * page can tell one that arrived after it mounted. */
@@ -113,6 +121,16 @@ export interface HostNotice {
   id: number;
   text: string;
   level: "info" | "warn" | "error";
+}
+
+/** What the host last said about one robot's radio address. `save` and
+ * `free` carry the message `seq` so a dialog can tell an answer to its own
+ * request from an older one. */
+export interface RadioDeviceState {
+  free?: RadioFreeMessage;
+  save?: { seq: number; step: AssignStep | null; result: AssignResult | null };
+  mismatch?: RadioMismatch | undefined;
+  verify?: RadioVerifyStatus;
 }
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
@@ -450,6 +468,7 @@ interface Store {
   radioMap: RadioMap | undefined;
   surveyState: SurveyState | undefined;
   hostNotice: HostNotice | undefined;
+  radioByDevice: Map<number, RadioDeviceState>;
   listeners: Set<() => void>;
   subscribe: (cb: () => void) => () => void;
   actions: WsActions;
@@ -480,6 +499,11 @@ export interface WsActions {
    * cleared and the candidate removed from the pending list -- a
    * decline is still a resolution, not a re-prompt-next-time. */
   resolveRadioMigration: (deviceId: number, apply: boolean) => void;
+}
+
+function patchRadio(store: Store, deviceId: number, patch: Partial<RadioDeviceState>): void {
+  store.radioByDevice.set(deviceId, { ...store.radioByDevice.get(deviceId), ...patch });
+  notify(store);
 }
 
 function notify(store: Store): void {
@@ -782,6 +806,7 @@ function createStore(): Store {
     radioMap: undefined,
     surveyState: undefined,
     hostNotice: undefined,
+    radioByDevice: new Map(),
     listeners,
     subscribe: (cb: () => void) => {
       listeners.add(cb);
@@ -842,6 +867,32 @@ function dispatch(store: Store, message: ServerMessage): void {
       notify(store);
       break;
     }
+    case "radio-free":
+      patchRadio(store, message.deviceId, { free: message });
+      break;
+    case "radio-save-state": {
+      const save =
+        message.state === "running"
+          ? { seq: message.seq, step: message.step, result: null }
+          : { seq: message.seq, step: null, result: message.result };
+      const patch: Partial<RadioDeviceState> = { save };
+      if (message.state === "result" && message.result.outcome === "done") {
+        patch.mismatch = undefined;
+      }
+      patchRadio(store, message.deviceId, patch);
+      break;
+    }
+    case "radio-mismatch": {
+      const { type: _type, seq: _seq, ...mismatch } = message;
+      patchRadio(store, message.deviceId, { mismatch });
+      break;
+    }
+    case "radio-verify-result":
+      patchRadio(store, message.deviceId, {
+        verify: message.status,
+        ...(message.status === "ok" ? { mismatch: undefined } : {}),
+      });
+      break;
     case "survey-state":
       store.surveyState = message.state;
       notify(store);
@@ -1347,6 +1398,13 @@ export function useRadioMap(): RadioMap | undefined {
 export function useSurveyState(): SurveyState | undefined {
   const store = useStore();
   return useSyncExternalStore(store.subscribe, () => store.surveyState);
+}
+
+/** What the host last said about one robot's radio address: free channels,
+ * save progress, a stored-address mismatch, the last verify status. */
+export function useRadioDevice(deviceId: number): RadioDeviceState | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.radioByDevice.get(deviceId));
 }
 
 /** The latest notice the host sent that is not scoped to a link. */

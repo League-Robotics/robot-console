@@ -437,6 +437,53 @@ four independent on-open `STATUS`/`GET`/`FUNCS` probes (the host probes
 on identify and polls `STATUS`). The feature inventory the rewrite must
 satisfy is `docs/reviews/2026-09-11/review-ui.md` §1.
 
+## 10a. Radio channel map and the radio dialog (sprint 030)
+
+The registry (`mbregistry`) owns the fleet channel map: which robot has
+which channel, how much each channel loses, and which are free. The host
+reaches it through `mbregistry/channelMap.ts` and the modules in
+`packages/host/src/radio/`; the browser sees only the wire types in
+`radio/radioWire.ts`.
+
+| Module | Job |
+|---|---|
+| `mapHub.ts` | Holds the current `RadioMap` (rows, scores) and broadcasts `radio-map` on every change. |
+| `survey.ts`, `surveyHost.ts`, `surveyOrder.ts` | A survey between two bridges; broadcasts `survey-state`. |
+| `assign.ts` | `radio-save`: check, reserve, write to the robot, read back, commit, record the console override. Returns one `AssignResult`. |
+| `robotRadioStore.ts` | The robot's stored-address wire verbs. |
+| `verify.ts` | Compares the robot's stored channel with the reserved one after a flash or on `radio-verify`. |
+| `seenReporter.ts` | Tells the registry which robot answered on which channel. |
+
+Messages (`wsMessages.ts`):
+
+- Client to host: `radio-map-get`, `survey-start`, `survey-stop`,
+  `radio-free-channels {deviceId}`, `radio-save {deviceId, channel, group,
+  confirmDisplace?}`, `radio-verify {deviceId}`.
+- Host to client: `radio-map` and `survey-state` (broadcast),
+  `radio-free {available, channels, group}`, `radio-save-state` (a
+  `running` step, then one `result`), `radio-verify-result`, and the
+  broadcast `radio-mismatch`. Both go to the requester only, except the
+  mismatch.
+
+`radio-save` results: `done`, `console-only` (the robot was not written; the
+host has recorded the console's own address and says why), `refused` (names
+the holder and the next free channel), `needs-confirm` (the save would
+displace another robot; resend with `confirmDisplace`), `failed`. The host
+records the console-side override itself in the `done` and `console-only`
+cases, so the UI never sends `set-radio-override` for a save.
+
+UI: `WsProvider` keeps `radioMap`, `surveyState`, `hostNotice`, and
+`radioByDevice` (per device: last `radio-free`, save progress or result,
+mismatch, verify status; read with `useRadioDevice`). `RadioAddressDialog`
+lays Channel and Group on one row, "Select a free channel" fills both from
+`radio-free` without saving, and Save shows each step and outcome. Console-only
+results are labelled "console only: the robot itself is unchanged". A
+mismatch stays in the store after a flash, so the Radio button in the header
+shows a "!" marker while the dialog is closed, and the dialog offers "Write it
+again" (not when the robot's program sets its own channel, or when the firmware
+needs updating). The dialog warns when the robot's channel loses
+`WARN_LOSS_PCT` (10%) or more.
+
 ## 11. Testing
 
 - Store: schema, migrations, importer, change feed, every typed operation.

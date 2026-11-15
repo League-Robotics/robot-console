@@ -1,0 +1,61 @@
+.radio-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.radio-chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.radio-chart-axis-line {
+  stroke: var(--border-control);
+  stroke-width: 1;
+}
+
+.radio-chart-axis {
+  fill: var(--text-muted);
+  font: 10px var(--font-mono);
+}
+
+.radio-chart-ghost {
+  fill: var(--navy-soft);
+}
+
+.radio-chart-bar {
+  fill: var(--link-on-border);
+}
+
+.radio-chart-current {
+  fill: var(--status-warn-bg);
+  stroke: var(--status-warn-border);
+  stroke-width: 1;
+}
+
+.radio-chart-robot-line {
+  stroke: var(--navy-muted);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.radio-chart-robot-label {
+  fill: var(--text-muted);
+  font: 600 10px var(--font-sans);
+}
+
+.radio-chart-robot-warn .radio-chart-robot-line {
+  stroke: var(--status-error-border);
+  stroke-dasharray: none;
+}
+
+.radio-chart-robot-warn .radio-chart-robot-label {
+  fill: var(--danger);
+}
+
+.radio-chart-robot-flag .radio-chart-robot-label {
+  fill: var(--warn-text);
+}

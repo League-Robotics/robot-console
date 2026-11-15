@@ -52,6 +52,20 @@ describe("CollapsibleGroup", () => {
     expect(content.hidden).toBe(false);
   });
 
+  it("renders headerAction outside the toggle button, and clicking it does not toggle", () => {
+    const el = mount(
+      <CollapsibleGroup id="bridges" title="Radio bridges" headerAction={<a href="#x" data-testid="action">Go</a>}>
+        <p>cards</p>
+      </CollapsibleGroup>,
+    );
+    const toggle = el.querySelector<HTMLButtonElement>('[data-testid="devices-group-toggle-bridges"]')!;
+    const action = el.querySelector<HTMLAnchorElement>('[data-testid="action"]')!;
+    expect(toggle.contains(action)).toBe(false);
+    expect(el.querySelector("h2")!.contains(action)).toBe(true);
+    act(() => action.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("remembers the choice for the same group in this browser", () => {
     const first = mount(
       <CollapsibleGroup id="joysticks" title="Joysticks">

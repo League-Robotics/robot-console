@@ -1,7 +1,7 @@
 ---
 id: '003'
 title: Survey channel ordering
-status: open
+status: done
 use-cases:
 - SUC-001
 depends-on: []
@@ -27,12 +27,12 @@ With no measured rows it is plain `bisectionOrder` over all.
 
 ## Acceptance Criteria
 
-- [ ] For channels 11-83, the first six are 11, 83, 47, 29, 65, 20 (verify the
+- [x] For channels 11-83, the first six are 11, 83, 47, 29, 65, 20 (verify the
       midpoint rule in the test and document the rounding choice there).
-- [ ] Output is a permutation of the input for lists of length 0, 1, 2, 3, 73.
-- [ ] With some channels measured, every unmeasured channel precedes every
+- [x] Output is a permutation of the input for lists of length 0, 1, 2, 3, 73.
+- [x] With some channels measured, every unmeasured channel precedes every
       measured one; measured are ordered by `newest` ascending.
-- [ ] Input is not mutated.
+- [x] Input is not mutated.
 
 ## Testing
 

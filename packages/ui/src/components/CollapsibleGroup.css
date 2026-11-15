@@ -1,5 +1,18 @@
+.devices-group-collapsible > .devices-group-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.devices-group-action {
+  flex: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .devices-group-toggle {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   cursor: pointer;
   text-align: left;
   font: 600 14px/20px var(--font-sans);

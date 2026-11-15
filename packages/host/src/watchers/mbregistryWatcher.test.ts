@@ -128,6 +128,9 @@ function fakeClient(devices: RegistryDevice[]): {
     async unlock(): Promise<boolean> {
       throw new Error("not used by this watcher");
     },
+    async call(): Promise<Record<string, unknown>> {
+      throw new Error("not used by this watcher");
+    },
     watch(): AsyncIterable<WatchEvent> {
       return {
         [Symbol.asyncIterator](): AsyncIterator<WatchEvent> {

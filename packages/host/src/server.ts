@@ -121,6 +121,14 @@ import {
   flashViaMbregistry as defaultFlashViaMbregistry,
 } from "./mbregistry/remoteFlash.js";
 import { parseHostPort, type MbregistryClient } from "./mbregistry/client.js";
+import type { FreeChannel, RadioVerifyStatus } from "./radio/radioWire.js";
+import { assignRadio, freeChannels, radioGroupForName } from "./radio/assign.js";
+import { isMapUnavailable } from "./mbregistry/channelMap.js";
+import { reservedChannel, verifyRadio } from "./radio/verify.js";
+import { createMapHub, type MapHub } from "./radio/mapHub.js";
+import { createHostSurvey, surveyRelayProblem } from "./radio/surveyHost.js";
+import type { Survey } from "./radio/survey.js";
+import type { RelayLeaseRevocation } from "./connect/relayLeaseRevocation.js";
 import { resolveFlashPlan, type MbregistryStreamDevice } from "./link/adapters/mbregistryStream.js";
 import {
   enumerateDaplinkDevices as defaultEnumerateDaplinkDevices,
@@ -221,6 +229,8 @@ export interface ServerRuntime {
   /** The switch the harvester's `STATUS` poll consults. Optional so a
    * composition with no harvester (most tests) need not supply one. */
   readonly statusPolling?: StatusPollControl;
+  /** Lets a survey take a relay from the sweeper; absent in most tests. */
+  readonly relayLeaseRevocation?: RelayLeaseRevocation;
 }
 
 export interface StartServerOptions {
@@ -305,6 +315,12 @@ export interface StartServerOptions {
    * `label` for an `mbregistry`-transport flash — display-only, mirrors
    * `connect/connector.ts`'s `ConnectorDeps.mbregistryLabel`. */
   mbregistryLabel?: string;
+  /** Injectable survey engine; defaults to one built on `mbregistryClient`. */
+  survey?: Survey;
+  /** Injectable channel-map hub; defaults to one built on `mbregistryClient`. */
+  mapHub?: MapHub;
+  /** Injectable radio-save engine; defaults to {@link assignRadio}. */
+  assignRadio?: typeof assignRadio;
   /** Injectable `WebSocketServer` construction — defaults to a real
    * `new WebSocketServer({server: httpServer, maxPayload})`. See
    * {@link WebSocketServerLike}. */
@@ -515,6 +531,9 @@ function listen(server: HttpServer, port: number, host: string): Promise<void> {
 function usbSerialFromLinkId(linkId: string): string | undefined {
   return linkId.startsWith("usb-") ? linkId.slice("usb-".length) : undefined;
 }
+
+const RADIO_REOPEN_TIMEOUT_MS = 20_000;
+const RADIO_REOPEN_POLL_MS = 500;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -739,6 +758,17 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   const flashViaLocalSocketFn = options.flashViaLocalSocket ?? defaultFlashViaLocalSocket;
   const mbregistryClient = options.mbregistryClient;
   const mbregistryLabel = options.mbregistryLabel;
+  const survey =
+    options.survey ??
+    (mbregistryClient
+      ? createHostSurvey({
+          store,
+          client: mbregistryClient,
+          label: mbregistryLabel ?? "robot-console",
+          ...(runtime.relayLeaseRevocation ? { revocation: runtime.relayLeaseRevocation } : {}),
+        })
+      : undefined);
+  const mapHub = options.mapHub ?? (mbregistryClient ? createMapHub({ client: mbregistryClient }) : undefined);
   // Sprint 017 ticket 003: flash orchestration's board_owner exclusivity
   // and session close-first handoff now live in `connect/flasher.ts`,
   // not inline here -- see that module's own doc comment. `flashFn`
@@ -957,11 +987,30 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     sendNotice(linkId, "info", message);
   });
 
+  function radioMapMessage(): ServerMessage {
+    const map = mapHub?.get() ?? { available: false, networkMac: null, scores: [], robots: [] };
+    return { type: "radio-map", ...map, seq: nextSeq() };
+  }
+  function surveyStateMessage(): ServerMessage | undefined {
+    return survey ? { type: "survey-state", state: survey.state(), seq: nextSeq() } : undefined;
+  }
+
+  let reportedResults = 0;
+  const unsubscribeSurvey = survey?.onChange((state) => {
+    broadcast(surveyStateMessage() as ServerMessage);
+    if (state.results.length !== reportedResults || state.status === "idle") {
+      reportedResults = state.results.length;
+      void mapHub?.refreshScores().catch(() => {});
+    }
+  });
+  const unsubscribeMapHub = mapHub?.onChange(() => broadcast(radioMapMessage()));
+
   // -----------------------------------------------------------------
   // Flash orchestration (module doc comment's own section)
   // -----------------------------------------------------------------
 
   const inFlightFlashes = new Set<Promise<FlashResultLike>>();
+  const inFlightVerifications = new Set<Promise<void>>();
 
   function setFlashPhase(linkId: string, source: FirmwareSourceRef, phase: FlashPhase, identity: FlashIdentity = UI_FLASH_IDENTITY): void {
     flashStateByLink.set(linkId, {
@@ -1216,6 +1265,17 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     const task = runFlashTask(linkId, source, identity);
     inFlightFlashes.add(task);
     void task.finally(() => inFlightFlashes.delete(task));
+    const deviceId = store.projectionRows().links.find((link) => link.id === linkId)?.deviceId ?? null;
+    const previous = deviceId === null ? undefined : sessionForDevice(deviceId);
+    const verification = task.then(async (outcome) => {
+      if (outcome.status === "ok" && deviceId !== null) {
+        await verifyAfterFlash(deviceId, previous);
+      }
+    });
+    inFlightVerifications.add(verification);
+    void verification
+      .catch(() => {})
+      .finally(() => inFlightVerifications.delete(verification));
     return task;
   }
 
@@ -1321,6 +1381,201 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       return;
     }
     await closeSession({ reconciler: runtime.reconciler }, message.linkId);
+  });
+
+  handlers.set("survey-start", async (_ws, message) => {
+    if (message.type !== "survey-start") {
+      return;
+    }
+    if (!survey) {
+      sendNotice(undefined, "warn", "radio survey needs an mbregistry connection");
+      return;
+    }
+    const problem = surveyRelayProblem(store, message.relayA, message.relayB);
+    if (problem !== null) {
+      sendNotice(undefined, "warn", `survey not started: ${problem}`);
+      return;
+    }
+    if (survey.state().status !== "idle") {
+      sendNotice(undefined, "warn", "survey not started: a survey is already running");
+      return;
+    }
+    void survey.start({ relayA: message.relayA, relayB: message.relayB }).catch((error: unknown) => {
+      sendNotice(undefined, "warn", `survey not started: ${errorMessage(error)}`);
+    });
+  });
+
+  handlers.set("survey-stop", async (_ws, message) => {
+    if (message.type !== "survey-stop") {
+      return;
+    }
+    await survey?.stop();
+  });
+
+  handlers.set("radio-map-get", async (ws, message) => {
+    if (message.type !== "radio-map-get") {
+      return;
+    }
+    if (ws.readyState === WS_OPEN) {
+      ws.send(JSON.stringify(radioMapMessage()));
+    }
+  });
+
+  const savingDevices = new Set<number>();
+
+  function deviceNameOf(deviceId: number): string | undefined {
+    return store.projectionRows().devices.find((d) => d.id === deviceId)?.name;
+  }
+
+  function sessionForDevice(deviceId: number): ConnectedSession | undefined {
+    for (const session of runtime.reconciler.sessions.values()) {
+      if (session.deviceId === deviceId) {
+        return session;
+      }
+    }
+    return undefined;
+  }
+
+  async function reopenedSession(deviceId: number, previous: ConnectedSession | undefined): Promise<ConnectedSession | undefined> {
+    const deadline = Date.now() + RADIO_REOPEN_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const found = sessionForDevice(deviceId);
+      if (found !== undefined && found !== previous) {
+        return found;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RADIO_REOPEN_POLL_MS));
+    }
+    return undefined;
+  }
+
+  handlers.set("radio-save", async (ws, message) => {
+    if (message.type !== "radio-save") {
+      return;
+    }
+    const { deviceId } = message;
+    if (deviceNameOf(deviceId) === undefined) {
+      sendNotice(undefined, "warn", `radio save: device ${deviceId} is unknown`);
+      return;
+    }
+    if (savingDevices.has(deviceId)) {
+      sendNotice(undefined, "warn", `radio save: device ${deviceId} is already being saved`);
+      return;
+    }
+    savingDevices.add(deviceId);
+    const reply = (body: object): void => {
+      if (ws.readyState === WS_OPEN) {
+        ws.send(JSON.stringify({ ...body, seq: nextSeq() }));
+      }
+    };
+    try {
+      const result = await (options.assignRadio ?? assignRadio)(
+        {
+          deviceId,
+          channel: message.channel,
+          group: message.group,
+          ...(message.confirmDisplace === true ? { confirmDisplace: true } : {}),
+        },
+        {
+          client: mbregistryClient,
+          findSession: sessionForDevice,
+          deviceName: deviceNameOf,
+          recordOverride: (id, channel, group) => store.setRadioOverride(id, channel, group),
+          reopen: reopenedSession,
+          onProgress: (step) => reply({ type: "radio-save-state", deviceId, state: "running", step }),
+        },
+      );
+      reply({ type: "radio-save-state", deviceId, state: "result", result });
+      void mapHub?.refresh().catch(() => {});
+    } catch (error) {
+      sendNotice(undefined, "warn", `radio save failed: ${errorMessage(error)}`);
+    } finally {
+      savingDevices.delete(deviceId);
+    }
+  });
+
+  async function checkRadio(deviceId: number, session: ConnectedSession | undefined): Promise<RadioVerifyStatus> {
+    const name = session?.simulatedName ?? deviceNameOf(deviceId);
+    if (name === undefined || mapHub === undefined) {
+      return "no-reservation";
+    }
+    await mapHub.refresh().catch(() => {});
+    const outcome = await verifyRadio({ deviceId, name, session, map: mapHub.get() });
+    if (outcome.mismatch !== undefined) {
+      broadcast({ type: "radio-mismatch", ...outcome.mismatch, seq: nextSeq() });
+    }
+    return outcome.status;
+  }
+
+  async function verifyAfterFlash(deviceId: number, previous: ConnectedSession | undefined): Promise<void> {
+    const name = deviceNameOf(deviceId);
+    if (name === undefined || mapHub === undefined) {
+      return;
+    }
+    await mapHub.refresh().catch(() => {});
+    if (reservedChannel(mapHub.get(), name) === null) {
+      return;
+    }
+    await checkRadio(deviceId, await reopenedSession(deviceId, previous));
+  }
+
+  handlers.set("radio-verify", async (ws, message) => {
+    if (message.type !== "radio-verify") {
+      return;
+    }
+    const { deviceId } = message;
+    if (deviceNameOf(deviceId) === undefined) {
+      sendNotice(undefined, "warn", `radio verify: device ${deviceId} is unknown`);
+      return;
+    }
+    let status: RadioVerifyStatus;
+    try {
+      status = await checkRadio(deviceId, sessionForDevice(deviceId));
+    } catch (error) {
+      sendNotice(undefined, "warn", `radio verify failed: ${errorMessage(error)}`);
+      return;
+    }
+    if (ws.readyState === WS_OPEN) {
+      ws.send(JSON.stringify({ type: "radio-verify-result", deviceId, status, seq: nextSeq() } satisfies ServerMessage));
+    }
+  });
+
+  handlers.set("radio-free-channels", async (ws, message) => {
+    if (message.type !== "radio-free-channels") {
+      return;
+    }
+    const { deviceId } = message;
+    const name = deviceNameOf(deviceId);
+    if (name === undefined) {
+      sendNotice(undefined, "warn", `radio free channels: device ${deviceId} is unknown`);
+      return;
+    }
+    const answer = (available: boolean, channels: FreeChannel[]): void => {
+      if (ws.readyState === WS_OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: "radio-free",
+            deviceId,
+            available,
+            channels,
+            group: radioGroupForName(name),
+            seq: nextSeq(),
+          } satisfies ServerMessage),
+        );
+      }
+    };
+    if (!mbregistryClient) {
+      answer(false, []);
+      return;
+    }
+    try {
+      answer(true, await freeChannels(mbregistryClient));
+    } catch (error) {
+      if (isMapUnavailable(error)) {
+        answer(false, []);
+      } else {
+        sendNotice(undefined, "warn", `radio free channels failed: ${errorMessage(error)}`);
+      }
+    }
   });
 
   handlers.set("set-status-polling", async (_ws, message) => {
@@ -1537,6 +1792,13 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     });
 
     ws.send(JSON.stringify(buildCurrentSnapshot() satisfies ServerMessage));
+    const initialSurvey = surveyStateMessage();
+    if (initialSurvey) {
+      ws.send(JSON.stringify(initialSurvey));
+    }
+    if (mapHub) {
+      ws.send(JSON.stringify(radioMapMessage()));
+    }
 
     ws.on("message", (data, isBinary) => {
       if (isBinary) {
@@ -1579,6 +1841,8 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     unsubscribeStoreChange();
     unsubscribeTelemetry();
     unsubscribeNotice();
+    unsubscribeSurvey?.();
+    unsubscribeMapHub?.();
     wss.close(() => {});
     throw error;
   }
@@ -1586,6 +1850,9 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   const address = httpServer.address();
   const actualPort = address && typeof address === "object" ? address.port : port;
   boundPort = actualPort;
+  if (!options.mapHub) {
+    mapHub?.start();
+  }
 
   return {
     port: actualPort,
@@ -1595,6 +1862,14 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       unsubscribeStoreChange();
       unsubscribeTelemetry();
       unsubscribeNotice();
+      unsubscribeSurvey?.();
+      unsubscribeMapHub?.();
+      if (!options.mapHub) {
+        mapHub?.stop();
+      }
+      if (!options.survey) {
+        await survey?.stop().catch(() => {});
+      }
       // Stop accepting new connections/commands immediately (bounding
       // how long the drain below can run for), but do not yet sever
       // already-open clients -- they can still observe a final
@@ -1621,7 +1896,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       // itself, before it ever touches `clients.size`, so nothing
       // downstream actually depends on its callback firing.
       wss.close(() => {});
-      await Promise.allSettled([...inFlightFlashes]);
+      await Promise.allSettled([...inFlightFlashes, ...inFlightVerifications]);
       for (const client of clients) {
         client.terminate();
       }

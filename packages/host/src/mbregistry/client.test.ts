@@ -23,12 +23,14 @@ import {
   consoleOwnedEndpoint,
   createMbregistryClient,
   extractVersion,
+  isMapRowEvent,
   parseEndpointSpec,
   resolveMbregistryConnection,
   type ConnectFn,
   type LockKind,
   type ResolvedEndpoint,
   type SpawnFn,
+  type WatchEvent,
 } from "./client.js";
 
 // ---------------------------------------------------------------------------
@@ -140,6 +142,12 @@ class FakeRegistryServer {
       }
       case "watch":
         write({ ok: true });
+        return;
+      case "map_free":
+        write({ ok: true, channels: [63, 40] });
+        return;
+      case "map_reserve":
+        write({ ok: false, code: "held", error: "channel 63 held by gopiv", holder: "gopiv" });
         return;
       default:
         write({ ok: false, code: "invalid_request", error: `unknown op: ${String(op.op)}` });
@@ -931,6 +939,43 @@ describe("createMbregistryClient — typed ops (list/lock/unlock/watch)", () => 
     const { client, server } = await connectedClientAndServer();
     await expect(client.find("nope")).rejects.toBeInstanceOf(MbregistryError);
     await expect(client.find("nope")).rejects.toMatchObject({ code: "not_found" });
+    client.close();
+    await server.close();
+  });
+
+  it("call() returns the ok response unwrapped", async () => {
+    const { client, server } = await connectedClientAndServer();
+    expect(await client.call({ op: "map_free" })).toEqual({ ok: true, channels: [63, 40] });
+    client.close();
+    await server.close();
+  });
+
+  it("call() throws MbregistryError with the wire code and holder on refusal", async () => {
+    const { client, server } = await connectedClientAndServer();
+    await expect(client.call({ op: "map_reserve", name: "vevov", channel: 63 })).rejects.toMatchObject({
+      name: "MbregistryError",
+      code: "held",
+      details: { holder: "gopiv" },
+    });
+    client.close();
+    await server.close();
+  });
+
+  it("watch() yields map_row events with conflict and mismatch", async () => {
+    const { client, server } = await connectedClientAndServer();
+    const iterator = client.watch()[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    server.pushToAll({
+      type: "map_row", host: "alpha", name: "gopiv", channel: 12, kind: "default", owner_host: null,
+      set_at: 1000000.0, last_seen: 1000000.0, seen_channel: 12, version_ts: 1000000.0, version_host: "alpha",
+      conflict: false, mismatch: true,
+    });
+    const result = await first;
+    expect(result.done).toBe(false);
+    const event = result.value as WatchEvent;
+    expect(isMapRowEvent(event)).toBe(true);
+    expect(event).toMatchObject({ type: "map_row", name: "gopiv", channel: 12, conflict: false, mismatch: true });
     client.close();
     await server.close();
   });

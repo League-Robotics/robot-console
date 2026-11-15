@@ -346,6 +346,21 @@ describe("buildSnapshotFromRows: capabilities", () => {
     expect(link?.capabilities).toEqual({ open: true, close: false, flash: true, provisionWifi: false });
   });
 
+  it("a user-closed link carries userClosed; an ordinary one omits it", () => {
+    const rows = emptyRows();
+    rows.devices = [
+      { id: 10, name: deviceIdToName(10), kind: "robot", role: null, commonName: null, program: null, version: null, radioChannel: null, radioGroup: null, radioSource: null, owned: true, lastSeen: 1 },
+    ];
+    const base = { deviceId: 10, transport: "usb" as const, address: { path: "/dev/x" }, state: "connectable" as const, stateReason: null, stateSince: 1, lastSeen: 1, nextRetryAt: null, failCount: 0 };
+    rows.links = [
+      { ...base, id: "l1", userClosed: true },
+      { ...base, id: "l2", userClosed: false },
+    ];
+    const links = buildSnapshotFromRows(rows, 1, 1).devices[0]!.links;
+    expect(links.find((l) => l.id === "l1")?.userClosed).toBe(true);
+    expect(links.find((l) => l.id === "l2")).not.toHaveProperty("userClosed");
+  });
+
   it("a link with an open session: open false, close/provisionWifi true", () => {
     const rows = emptyRows();
     rows.devices = [

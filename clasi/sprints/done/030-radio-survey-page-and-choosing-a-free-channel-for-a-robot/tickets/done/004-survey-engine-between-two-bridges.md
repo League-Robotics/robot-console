@@ -1,7 +1,7 @@
 ---
 id: '004'
 title: Survey engine between two bridges
-status: open
+status: done
 use-cases:
 - SUC-001
 depends-on:
@@ -46,15 +46,15 @@ the run with a plain error.
 
 ## Acceptance Criteria
 
-- [ ] A run over fake bridges that echo on some channels and drop on others reports
+- [x] A run over fake bridges that echo on some channels and drop on others reports
       the expected loss for each channel in the expected order.
-- [ ] Both fake streams are closed, B received `!ECHO OFF`, and leases are released
+- [x] Both fake streams are closed, B received `!ECHO OFF`, and leases are released
       after: normal finish, `stop()` mid-channel, a write error on A, and a refused
       `channels_report`.
-- [ ] A channel where B fails to confirm `!CGT` is skipped and not reported.
-- [ ] `report_id` is stable across a retry of the same channel.
-- [ ] Starting twice is refused; state changes notify listeners.
-- [ ] Nothing in the run touches relay flash (`!CG` is never sent; assert on the
+- [x] A channel where B fails to confirm `!CGT` is skipped and not reported.
+- [x] `report_id` is stable across a retry of the same channel.
+- [x] Starting twice is refused; state changes notify listeners.
+- [x] Nothing in the run touches relay flash (`!CG` is never sent; assert on the
       fake's received lines).
 
 ## Testing

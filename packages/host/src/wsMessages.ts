@@ -95,6 +95,15 @@
 
 import { isHardwareRadioPair } from "@robot-console/protocol";
 import type { WireField } from "@robot-console/protocol";
+import type {
+  AssignResult,
+  AssignStep,
+  FreeChannel,
+  RadioMap,
+  RadioMismatch,
+  RadioVerifyStatus,
+  SurveyState,
+} from "./radio/radioWire.js";
 
 /** Which firmware a flash operation targets, when the source is a
  * configured release build. `"relay"` is the radio-relay board's
@@ -397,6 +406,8 @@ export interface SnapshotLink {
   /** The board is plugged into this machine: a `usb` link, or an
    * `mbregistry` link this host's own registry owns (no peer `host`). */
   local?: boolean;
+  /** The user closed this link and it has not been reopened. */
+  userClosed?: true;
   /** The peer host an `mbregistry` link's board is plugged into. */
   host?: string;
   /** Present only for a `radio`/`mbrelay` link -- which relay it rides
@@ -782,6 +793,105 @@ export interface SetStatusPollingMessage {
   enabled: boolean;
 }
 
+/** Client -> server: start a radio survey between two bridges, each named
+ * by its mbregistry relay link id. Refused with a `notice` unless both
+ * are free. */
+export interface SurveyStartMessage {
+  type: "survey-start";
+  relayA: string;
+  relayB: string;
+}
+
+/** Client -> server: end the running survey. */
+export interface SurveyStopMessage {
+  type: "survey-stop";
+}
+
+/** Client -> server: ask for the current {@link RadioMapMessage}, answered
+ * to this client alone. */
+export interface RadioMapGetMessage {
+  type: "radio-map-get";
+}
+
+/** Client -> server: set a robot's radio address (reserve, write, read
+ * back, commit). Answered to this client alone with `radio-save-state`
+ * messages: `running` per step, then one `result`. */
+export interface RadioSaveMessage {
+  type: "radio-save";
+  deviceId: number;
+  channel: number;
+  group: number;
+  confirmDisplace?: true;
+}
+
+/** Client -> server: ask for the free channels for one device, answered
+ * to this client alone with a {@link RadioFreeMessage}. */
+export interface RadioFreeChannelsMessage {
+  type: "radio-free-channels";
+  deviceId: number;
+}
+
+/** Server -> client: progress of a `radio-save`, to the requester. */
+export type RadioSaveStateMessage =
+  | { type: "radio-save-state"; deviceId: number; state: "running"; step: AssignStep; seq: number }
+  | { type: "radio-save-state"; deviceId: number; state: "result"; result: AssignResult; seq: number };
+
+/** Client -> server: compare the robot's stored radio channel with the
+ * channel the registry reserved for it. Answered to this client alone with a
+ * {@link RadioVerifyResultMessage}; a mismatch is also broadcast as a
+ * {@link RadioMismatchMessage}. */
+export interface RadioVerifyMessage {
+  type: "radio-verify";
+  deviceId: number;
+}
+
+/** Server -> client (broadcast): a robot's stored channel differs from its
+ * reserved one, after a flash or on `radio-verify`. `actual` is null when
+ * nothing is stored or the firmware cannot store a channel. `programOverride`
+ * means the running program sets its own channel, so rewriting the stored
+ * value would not change what the robot uses. Writing it again is a
+ * `radio-save` with `expected` and `group`. */
+export interface RadioMismatchMessage extends RadioMismatch {
+  type: "radio-mismatch";
+  seq: number;
+}
+
+/** Server -> client: the outcome of a `radio-verify`, to the requester. */
+export interface RadioVerifyResultMessage {
+  type: "radio-verify-result";
+  deviceId: number;
+  status: RadioVerifyStatus;
+  seq: number;
+}
+
+/** Server -> client: free channels, best first, with the registry's loss
+ * scores, and the device's name-derived group (null when its name has none).
+ * `available: false` means the registry has no channel map. */
+export interface RadioFreeMessage {
+  type: "radio-free";
+  deviceId: number;
+  available: boolean;
+  channels: FreeChannel[];
+  group: number | null;
+  seq: number;
+}
+
+/** Server -> client: the whole survey state, on every change and to a
+ * newly connected client. */
+export interface SurveyStateMessage {
+  type: "survey-state";
+  state: SurveyState;
+  seq: number;
+}
+
+/** Server -> client: the fleet channel map, on every change, to a newly
+ * connected client and in answer to `radio-map-get`. `available: false`
+ * means the registry has no channel map. */
+export interface RadioMapMessage extends RadioMap {
+  type: "radio-map";
+  seq: number;
+}
+
 /** Every message shape a client may send. */
 export type ClientMessage =
   | SessionOpenMessage
@@ -793,6 +903,12 @@ export type ClientMessage =
   | ForgetDeviceMessage
   | SetRadioOverrideMessage
   | SetStatusPollingMessage
+  | SurveyStartMessage
+  | SurveyStopMessage
+  | RadioMapGetMessage
+  | RadioSaveMessage
+  | RadioFreeChannelsMessage
+  | RadioVerifyMessage
   | GetWifiCredentialsMessage
   | SetWifiCredentialsMessage
   | ProvisionWifiMessage;
@@ -856,7 +972,13 @@ export type ServerMessage =
   | FlashLocalReadyMessage
   | TelemetryMessage
   | WifiCredentialsMessage
-  | WifiProvisionResultMessage;
+  | WifiProvisionResultMessage
+  | SurveyStateMessage
+  | RadioMapMessage
+  | RadioSaveStateMessage
+  | RadioFreeMessage
+  | RadioMismatchMessage
+  | RadioVerifyResultMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -948,6 +1070,34 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return isNonEmptyString(value.linkId) && typeof value.enabled === "boolean"
         ? { type: "set-status-polling", linkId: value.linkId, enabled: value.enabled }
         : undefined;
+    case "survey-start":
+      return isNonEmptyString(value.relayA) && isNonEmptyString(value.relayB)
+        ? { type: "survey-start", relayA: value.relayA, relayB: value.relayB }
+        : undefined;
+    case "survey-stop":
+      return { type: "survey-stop" };
+    case "radio-map-get":
+      return { type: "radio-map-get" };
+    case "radio-save":
+      return Number.isInteger(value.deviceId) &&
+        Number.isInteger(value.channel) &&
+        Number.isInteger(value.group) &&
+        isHardwareRadioPair(value.channel as number, value.group as number) &&
+        (value.confirmDisplace === undefined || typeof value.confirmDisplace === "boolean")
+        ? {
+            type: "radio-save",
+            deviceId: value.deviceId as number,
+            channel: value.channel as number,
+            group: value.group as number,
+            ...(value.confirmDisplace === true ? { confirmDisplace: true as const } : {}),
+          }
+        : undefined;
+    case "radio-free-channels":
+      return Number.isInteger(value.deviceId)
+        ? { type: "radio-free-channels", deviceId: value.deviceId as number }
+        : undefined;
+    case "radio-verify":
+      return Number.isInteger(value.deviceId) ? { type: "radio-verify", deviceId: value.deviceId as number } : undefined;
     case "get-wifi-credentials":
       return value.reveal === true ? { type: "get-wifi-credentials", reveal: true } : { type: "get-wifi-credentials" };
     case "set-wifi-credentials":

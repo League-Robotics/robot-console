@@ -37,10 +37,12 @@ export interface CollapsibleGroupProps {
   className?: string;
   ariaLabel?: string;
   hint?: ReactNode;
+  /** Rendered in the heading beside the toggle, outside the toggle button. */
+  headerAction?: ReactNode;
   children: ReactNode;
 }
 
-export function CollapsibleGroup({ id, title, count, defaultOpen = false, className, ariaLabel, hint, children }: CollapsibleGroupProps) {
+export function CollapsibleGroup({ id, title, count, defaultOpen = false, className, ariaLabel, hint, headerAction, children }: CollapsibleGroupProps) {
   const [open, setOpen] = useState<boolean>(() => readOpen(id) ?? defaultOpen);
   const contentId = `devices-group-${id}-content`;
   function toggle(): void {
@@ -76,6 +78,7 @@ export function CollapsibleGroup({ id, title, count, defaultOpen = false, classN
             </span>
           )}
         </button>
+        {headerAction}
       </h2>
       <div id={contentId} className="devices-group-content" data-testid={`devices-group-${id}-content`} hidden={!open}>
         {hint}

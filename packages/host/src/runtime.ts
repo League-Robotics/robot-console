@@ -123,6 +123,7 @@ import {
   type FirmwareWatcherOptions,
 } from "./watchers/firmwareWatcher.js";
 import { createBonjourBackend as defaultCreateBonjourBackend, type MdnsBackend } from "./discovery/mdnsDiscovery.js";
+import { createSeenReporter } from "./radio/seenReporter.js";
 import { createConnector as defaultCreateConnector, type ConnectorDeps, type ConnectorOptions } from "./connect/connector.js";
 import {
   createHarvester as defaultCreateHarvester,
@@ -140,7 +141,10 @@ import {
   type RelayBridgerDeps,
   type RelayBridgerOptions,
 } from "./connect/relayBridger.js";
-import { createRelayLeaseRevocation as defaultCreateRelayLeaseRevocation } from "./connect/relayLeaseRevocation.js";
+import {
+  createRelayLeaseRevocation as defaultCreateRelayLeaseRevocation,
+  type RelayLeaseRevocation,
+} from "./connect/relayLeaseRevocation.js";
 import { createStatusPollControl, type StatusPollControl } from "./connect/statusPollControl.js";
 import {
   startRelaySweeper as defaultStartRelaySweeper,
@@ -177,6 +181,7 @@ export interface Runtime {
   /** The per-link `STATUS` poll switch the harvester consults —
    * `server.ts` flips it on `set-status-polling`. */
   readonly statusPolling: StatusPollControl;
+  readonly relayLeaseRevocation: RelayLeaseRevocation;
   /** Sprint 018 ticket 006: the same already-`connect()`ed
    * {@link MbregistryClient} this module resolved and handed to
    * `createConnector`/`startMbregistryWatcher` — `cli.ts`'s `main()`
@@ -546,6 +551,10 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     options.connectorOptions,
   );
 
+  const onRobotSeen = mbregistryClient
+    ? createSeenReporter({ client: mbregistryClient }).seen
+    : undefined;
+
   const bridger = createRelayBridgerFn(
     store,
     // Ticket 018-011 finding 1: `relayBridger` gained
@@ -558,7 +567,14 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     // relay's raw `usb` serial port directly (`resolveRelayPhysical(store,
     // relayLinkId, "usb")` in watchers/relaySweeper.ts), so it never needs
     // an mbregistry client at all.
-    { ...options.relayBridgerDeps, harvester, revocation: relayLeaseRevocation, mbregistryClient, mbregistryLabel },
+    {
+      ...(onRobotSeen ? { onRobotSeen } : {}),
+      ...options.relayBridgerDeps,
+      harvester,
+      revocation: relayLeaseRevocation,
+      mbregistryClient,
+      mbregistryLabel,
+    },
     options.relayBridgerOptions,
   );
   // 020-003: real production wiring opts into the wrong-robot-hazard
@@ -587,7 +603,11 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
   const disableSweep = options.disableSweep ?? true;
   const relaySweeperHandle: RelaySweeperHandle = disableSweep
     ? { stop: async () => {} }
-    : startRelaySweeperFn(store, { ...options.relaySweeperDeps, revocation: relayLeaseRevocation }, options.relaySweeperOptions);
+    : startRelaySweeperFn(
+        store,
+        { ...(onRobotSeen ? { onRobotSeen } : {}), ...options.relaySweeperDeps, revocation: relayLeaseRevocation },
+        options.relaySweeperOptions,
+      );
 
   const uninstallUnhandledRejectionBackstop = installUnhandledRejectionBackstopFn(store, options.unhandledRejectionDeps);
 
@@ -598,6 +618,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     reconciler,
     telemetry,
     statusPolling,
+    relayLeaseRevocation,
     mbregistryClient,
     mbregistryLabel,
     async stop(): Promise<void> {

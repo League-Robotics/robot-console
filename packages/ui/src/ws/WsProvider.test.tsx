@@ -33,6 +33,7 @@ import { act, useEffect, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Snapshot, SnapshotDevice, SnapshotLink } from "@robot-console/host/src/wsMessages.js";
+import { useHostNotice, useRadioMap, useSurveyState } from "./WsProvider";
 import { FakeSocket } from "../testing/FakeSocket";
 import {
   MAX_LINES_PER_LINK,
@@ -865,5 +866,25 @@ describe("useTelemetry / useTelemetryHeader", () => {
       expect(renders.telemetry).toBe(1);
       expect(renders.other).toBe(1);
     });
+  });
+});
+
+describe("radio survey slices", () => {
+  it("stores radio-map and survey-state, and link-less notices", () => {
+    const seen: { map?: unknown; survey?: unknown; notice?: unknown } = {};
+    function Probe() {
+      seen.map = useRadioMap();
+      seen.survey = useSurveyState();
+      seen.notice = useHostNotice();
+      return null;
+    }
+    const { getSocket } = mountWithSocket(<Probe />);
+    expect(seen.map).toBeUndefined();
+    act(() => {
+      getSocket().emitMessage({ type: "radio-map", seq: 1, available: false, networkMac: null, scores: [], robots: [] });
+      getSocket().emitMessage({ type: "notice", level: "warn", text: "survey not started: x", at: 1 });
+    });
+    expect(seen.map).toEqual({ available: false, networkMac: null, scores: [], robots: [] });
+    expect(seen.notice).toMatchObject({ text: "survey not started: x", level: "warn" });
   });
 });

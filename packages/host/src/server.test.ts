@@ -43,6 +43,8 @@ import type { MbflashOutcome } from "./connect/mbflashClient.js";
 import type { DaplinkDevice } from "./devices.js";
 import type { MbregistryClient, RegistryDevice } from "./mbregistry/client.js";
 import type { LocalFlashTarget, RemoteFlashTarget } from "./mbregistry/remoteFlash.js";
+import { createFakeRobotRadio, type FakeRobotRadioOptions } from "./radio/testing/fakeRobotRadio.js";
+import type { AssignResult, FreeChannel, RadioMap, SurveyState } from "./radio/radioWire.js";
 
 // ---------------------------------------------------------------------
 // Fakes
@@ -1707,6 +1709,7 @@ function fakeMbregistryClient(
     find: vi.fn(async () => device),
     lock: vi.fn(),
     unlock: vi.fn(),
+    call: vi.fn(),
     watch: vi.fn(),
     stream: vi.fn(),
     resolvedEndpoint,
@@ -2354,5 +2357,400 @@ describe("server.ts: malformed/unrecognized messages", () => {
 
     expect(sender.sent.some((m) => m.type === "notice")).toBe(true);
     expect(other.sent).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------
+// radio survey and channel map
+// ---------------------------------------------------------------------
+
+describe("server.ts: radio survey and channel map", () => {
+  const idleState: SurveyState = {
+    status: "idle",
+    relayA: null,
+    relayB: null,
+    runId: null,
+    channel: null,
+    total: 0,
+    results: [],
+    held: 0,
+    error: null,
+    notice: null,
+  };
+
+  function fakeSurvey() {
+    let current = idleState;
+    const listeners = new Set<(s: SurveyState) => void>();
+    const set = (next: SurveyState): void => {
+      current = next;
+      for (const l of listeners) l(current);
+    };
+    const survey = {
+      start: vi.fn(async (req: { relayA: string; relayB: string }) => {
+        set({ ...idleState, status: "running", relayA: req.relayA, relayB: req.relayB, runId: "r1", total: 5 });
+        return current;
+      }),
+      stop: vi.fn(async () => {
+        set({ ...current, status: "stopping" });
+      }),
+      state: () => current,
+      onChange: (l: (s: SurveyState) => void) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+    };
+    return { survey, set };
+  }
+
+  function fakeHub(map: RadioMap) {
+    const listeners = new Set<(m: RadioMap) => void>();
+    let current = map;
+    const hub = {
+      start: vi.fn(),
+      stop: vi.fn(),
+      get: () => current,
+      refresh: vi.fn(async () => {}),
+      refreshScores: vi.fn(async () => {}),
+      onChange: (l: (m: RadioMap) => void) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+    };
+    return {
+      hub,
+      change(next: RadioMap) {
+        current = next;
+        for (const l of listeners) l(current);
+      },
+    };
+  }
+
+  const emptyMap: RadioMap = { available: true, networkMac: "aa:bb", scores: [], robots: [] };
+
+  function seedBridges(h: Harness): void {
+    for (const [id, uid] of [
+      [101, "r1"],
+      [102, "r2"],
+    ] as const) {
+      h.store.upsertDevice({ id, name: deviceIdToName(id), kind: "relay", at: 1 });
+      h.store.setOwned(id, true, 1);
+      h.store.upsertLink({ id: `mbregistry-${uid}`, transport: "mbregistry", address: { endpoint: null, host: null, uid }, deviceId: id, at: 1 });
+      h.store.setLinkState({ id: `mbregistry-${uid}`, state: "connectable", at: 1 });
+    }
+  }
+
+  function send(ws: ReturnType<typeof fakeWebSocket>, message: unknown): void {
+    ws.emit("message", Buffer.from(JSON.stringify(message)), false);
+  }
+
+  function notices(ws: ReturnType<typeof fakeWebSocket>): string[] {
+    return ws.sent.filter((m) => m.type === "notice").map((m) => (m as { text: string }).text);
+  }
+
+  it("survey-start on two free bridges starts the survey and both sockets receive identical survey-state broadcasts", async () => {
+    const { survey } = fakeSurvey();
+    const { hub } = fakeHub(emptyMap);
+    const h = await harness({ survey, mapHub: hub });
+    seedBridges(h);
+    const a = fakeWebSocket();
+    const b = fakeWebSocket();
+    h.wss.triggerConnection(a);
+    h.wss.triggerConnection(b);
+    send(a, { type: "survey-start", relayA: "mbregistry-r1", relayB: "mbregistry-r2" });
+    await flush();
+    expect(survey.start).toHaveBeenCalledWith({ relayA: "mbregistry-r1", relayB: "mbregistry-r2" });
+    const states = (ws: ReturnType<typeof fakeWebSocket>) => ws.sent.filter((m) => m.type === "survey-state").slice(1);
+    expect(states(a)).toHaveLength(1);
+    expect(states(a)).toEqual(states(b));
+    expect((states(a)[0] as { state: SurveyState }).state.status).toBe("running");
+  });
+
+  it("survey-stop calls the survey's stop", async () => {
+    const { survey } = fakeSurvey();
+    const { hub } = fakeHub(emptyMap);
+    const h = await harness({ survey, mapHub: hub });
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    send(ws, { type: "survey-stop" });
+    await flush();
+    expect(survey.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("a late-connecting socket receives the current survey-state and radio-map", async () => {
+    const { survey, set } = fakeSurvey();
+    const map: RadioMap = { available: true, networkMac: "aa:bb", scores: [], robots: [{ name: "gopiv", channel: 63, kind: "reserved", conflict: false, mismatch: false, lossPct: null }] };
+    const { hub } = fakeHub(map);
+    const h = await harness({ survey, mapHub: hub });
+    set({ ...idleState, status: "running", relayA: "x", relayB: "y", total: 9 });
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    const state = ws.sent.find((m) => m.type === "survey-state") as { state: SurveyState } | undefined;
+    const radio = ws.sent.find((m) => m.type === "radio-map") as RadioMap | undefined;
+    expect(state?.state.status).toBe("running");
+    expect(state?.state.total).toBe(9);
+    expect(radio?.robots).toEqual(map.robots);
+  });
+
+  it("radio-map-get replies to the asking socket only", async () => {
+    const { survey } = fakeSurvey();
+    const { hub } = fakeHub(emptyMap);
+    const h = await harness({ survey, mapHub: hub });
+    const a = fakeWebSocket();
+    const b = fakeWebSocket();
+    h.wss.triggerConnection(a);
+    h.wss.triggerConnection(b);
+    const count = (ws: ReturnType<typeof fakeWebSocket>) => ws.sent.filter((m) => m.type === "radio-map").length;
+    send(a, { type: "radio-map-get" });
+    await flush();
+    expect(count(a)).toBe(2);
+    expect(count(b)).toBe(1);
+  });
+
+  it("a hub change is broadcast as radio-map", async () => {
+    const { survey } = fakeSurvey();
+    const { hub, change } = fakeHub(emptyMap);
+    const h = await harness({ survey, mapHub: hub });
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    change({ available: false, networkMac: null, scores: [], robots: [] });
+    const last = ws.sent.filter((m) => m.type === "radio-map").pop() as RadioMap;
+    expect(last.available).toBe(false);
+  });
+
+  it("a finished measurement refreshes the hub's scores", async () => {
+    const { survey, set } = fakeSurvey();
+    const { hub } = fakeHub(emptyMap);
+    await harness({ survey, mapHub: hub });
+    set({ ...idleState, status: "running", results: [{ channel: 11, outcome: "measured", lossPct: 0, pollsSent: 25, pollsLost: 0 }] });
+    expect(hub.refreshScores).toHaveBeenCalledTimes(1);
+  });
+
+  it("survey-start with a busy, unknown or repeated bridge gives a notice and no survey", async () => {
+    const { survey } = fakeSurvey();
+    const { hub } = fakeHub(emptyMap);
+    const h = await harness({ survey, mapHub: hub });
+    seedBridges(h);
+    h.store.acquireRelayLease("mbregistry-r2", "session:child", 2);
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    send(ws, { type: "survey-start", relayA: "mbregistry-r1", relayB: "mbregistry-r2" });
+    send(ws, { type: "survey-start", relayA: "mbregistry-r1", relayB: "nope" });
+    send(ws, { type: "survey-start", relayA: "mbregistry-r1", relayB: "mbregistry-r1" });
+    await flush();
+    expect(survey.start).not.toHaveBeenCalled();
+    expect(notices(ws)).toHaveLength(3);
+  });
+
+  it("survey-start while a survey runs gives a notice and does not start another", async () => {
+    const { survey, set } = fakeSurvey();
+    const { hub } = fakeHub(emptyMap);
+    const h = await harness({ survey, mapHub: hub });
+    seedBridges(h);
+    set({ ...idleState, status: "running" });
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    send(ws, { type: "survey-start", relayA: "mbregistry-r1", relayB: "mbregistry-r2" });
+    await flush();
+    expect(survey.start).not.toHaveBeenCalled();
+    expect(notices(ws).join(" ")).toMatch(/already running/);
+  });
+
+  it("without an mbregistry connection radio-map-get answers available:false and survey-start gives a notice", async () => {
+    const h = await harness();
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    expect(ws.sent.some((m) => m.type === "radio-map" || m.type === "survey-state")).toBe(false);
+    send(ws, { type: "radio-map-get" });
+    send(ws, { type: "survey-start", relayA: "a", relayB: "b" });
+    await flush();
+    expect((ws.sent.find((m) => m.type === "radio-map") as RadioMap).available).toBe(false);
+    expect(notices(ws)).toHaveLength(1);
+  });
+
+  describe("radio-save and radio-free-channels", () => {
+    function seedRobot(h: Harness): void {
+      h.store.upsertDevice({ id: 7, name: deviceIdToName(7), kind: "robot", at: 1 });
+    }
+
+    it("radio-save replies to the asker with each step and then the result, and refreshes the map", async () => {
+      const { hub } = fakeHub(emptyMap);
+      const result: AssignResult = { outcome: "done", channel: 40, group: 30, displaces: null, warning: null };
+      const assign = vi.fn(async (_request: unknown, deps: { onProgress?: (step: "reserving") => void }) => {
+        deps.onProgress?.("reserving");
+        return result;
+      });
+      const h = await harness({ mapHub: hub, assignRadio: assign as never });
+      seedRobot(h);
+      const a = fakeWebSocket();
+      const b = fakeWebSocket();
+      h.wss.triggerConnection(a);
+      h.wss.triggerConnection(b);
+      send(a, { type: "radio-save", deviceId: 7, channel: 40, group: 30, confirmDisplace: true });
+      await flush();
+      expect(assign.mock.calls[0]?.[0]).toEqual({ deviceId: 7, channel: 40, group: 30, confirmDisplace: true });
+      const states = a.sent.filter((m) => m.type === "radio-save-state");
+      expect(states).toMatchObject([
+        { deviceId: 7, state: "running", step: "reserving" },
+        { deviceId: 7, state: "result", result },
+      ]);
+      expect(b.sent.some((m) => m.type === "radio-save-state")).toBe(false);
+      expect(hub.refresh).toHaveBeenCalled();
+    });
+
+    it("radio-save for an unknown device or a malformed message gives a notice and calls nothing", async () => {
+      const { hub } = fakeHub(emptyMap);
+      const assign = vi.fn();
+      const h = await harness({ mapHub: hub, assignRadio: assign as never });
+      const ws = fakeWebSocket();
+      h.wss.triggerConnection(ws);
+      send(ws, { type: "radio-save", deviceId: 99, channel: 40, group: 30 });
+      send(ws, { type: "radio-save", deviceId: 7, channel: "40", group: 30 });
+      send(ws, { type: "radio-save", deviceId: 7, channel: 200, group: 30 });
+      await flush();
+      expect(assign).not.toHaveBeenCalled();
+      expect(notices(ws)).toHaveLength(3);
+    });
+
+    it("radio-free-channels answers the free channels and the name-derived group", async () => {
+      const { hub } = fakeHub(emptyMap);
+      const channels: FreeChannel[] = [{ channel: 40, score: null, reports: 0, newest: null, occupant: null }];
+      const client = {
+        call: vi.fn(async (op: { op: string }) =>
+          op.op === "map_free" ? { channels: [40] } : { network_mac: null, scores: [] },
+        ),
+      };
+      const h = await harness({ mapHub: hub, mbregistryClient: client as never });
+      seedRobot(h);
+      const ws = fakeWebSocket();
+      h.wss.triggerConnection(ws);
+      send(ws, { type: "radio-free-channels", deviceId: 7 });
+      await flush();
+      expect(ws.sent.find((m) => m.type === "radio-free")).toMatchObject({
+        deviceId: 7,
+        available: true,
+        channels,
+        group: nameToRadioAddress(deviceIdToName(7)).group,
+      });
+    });
+
+    it("radio-free-channels without a registry answers available:false", async () => {
+      const h = await harness();
+      seedRobot(h);
+      const ws = fakeWebSocket();
+      h.wss.triggerConnection(ws);
+      send(ws, { type: "radio-free-channels", deviceId: 7 });
+      await flush();
+      expect(ws.sent.find((m) => m.type === "radio-free")).toMatchObject({ available: false, channels: [] });
+    });
+  });
+});
+
+describe("server.ts: radio verification after a flash and on request", () => {
+  const reservedMap = (channel: number | null): RadioMap => ({
+    available: true,
+    networkMac: null,
+    scores: [],
+    robots:
+      channel === null
+        ? []
+        : [{ name: deviceIdToName(7), channel, kind: "reserved", conflict: false, mismatch: false, lossPct: null }],
+  });
+
+  function hubFor(map: RadioMap) {
+    return {
+      start: vi.fn(),
+      stop: vi.fn(),
+      get: () => map,
+      refresh: vi.fn(async () => {}),
+      refreshScores: vi.fn(async () => {}),
+      onChange: () => () => {},
+    };
+  }
+
+  async function flashRobot(map: RadioMap, robot: FakeRobotRadioOptions) {
+    const fake = createFakeRobotRadio(robot);
+    const device = fakeRegistryDevice({ uid: "uid-v", host: null, endpoint: null });
+    const mbregistryClient = fakeMbregistryClient(device, 7440);
+    let h!: Harness;
+    const flashViaMbregistryMock = vi.fn(async () => {
+      h.runtime.sessionsByLink.set("mbregistry-uid-v", { ...fake.session, linkId: "mbregistry-uid-v", deviceId: 7 } as ConnectedSession);
+      return { status: "ok", method: "mbregistry" } as FlashOutcome;
+    });
+    h = await harness({
+      mbregistryClient,
+      mapHub: hubFor(map),
+      flashViaMbregistry: flashViaMbregistryMock as unknown as StartServerOptions["flashViaMbregistry"],
+    });
+    h.store.upsertDevice({ id: 7, name: deviceIdToName(7), kind: "robot", at: 1 });
+    h.store.upsertLink({ id: "mbregistry-uid-v", transport: "mbregistry", address: { endpoint: null, uid: "uid-v" }, deviceId: 7, at: 1 });
+    await flush();
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    await flush();
+    ws.sent.length = 0;
+    await driveLocalHexFlash(ws, "mbregistry-uid-v");
+    for (let i = 0; i < 5; i += 1) await flush();
+    if (robot.mode === "silent") await new Promise((resolve) => setTimeout(resolve, 1700));
+    return { ws, h, fake };
+  }
+
+  const send = (ws: ReturnType<typeof fakeWebSocket>, message: unknown): void => {
+    ws.emit("message", Buffer.from(JSON.stringify(message)), false);
+  };
+  const notices = (ws: ReturnType<typeof fakeWebSocket>): string[] =>
+    ws.sent.filter((m) => m.type === "notice").map((m) => (m as { text: string }).text);
+  const mismatches = (ws: ReturnType<typeof fakeWebSocket>) => ws.sent.filter((m) => m.type === "radio-mismatch");
+
+  it("is silent after a flash that leaves the reserved channel stored", async () => {
+    const { ws } = await flashRobot(reservedMap(40), { stored: { ch: 40, grp: 30 } });
+    expect(ws.sent.some((m) => m.type === "flash-result" && m.status === "ok")).toBe(true);
+    expect(mismatches(ws)).toEqual([]);
+  });
+
+  it("broadcasts radio-mismatch with expected and actual after a flash that left another channel", async () => {
+    const { ws } = await flashRobot(reservedMap(40), { stored: { ch: 22, grp: 30 }, src: "stored" });
+    expect(mismatches(ws)).toMatchObject([
+      { deviceId: 7, expected: 40, actual: 22, reason: "channel-differs", programOverride: false },
+    ]);
+  });
+
+  it("is silent after a flash of a robot with no reserved row", async () => {
+    const { ws } = await flashRobot(reservedMap(null), { stored: { ch: 22, grp: 30 } });
+    expect(mismatches(ws)).toEqual([]);
+  });
+
+  it("reports old-firmware for a reserved robot whose firmware cannot store a channel", async () => {
+    const { ws } = await flashRobot(reservedMap(40), { mode: "silent" });
+    expect(mismatches(ws)).toMatchObject([{ expected: 40, actual: null, reason: "old-firmware" }]);
+  });
+
+  it("radio-verify answers the asker with the status and broadcasts a mismatch", async () => {
+    const { ws, h, fake } = await flashRobot(reservedMap(40), { stored: { ch: 40, grp: 30 } });
+    ws.sent.length = 0;
+    send(ws, { type: "radio-verify", deviceId: 7 });
+    await flush();
+    expect(ws.sent.find((m) => m.type === "radio-verify-result")).toMatchObject({ deviceId: 7, status: "ok" });
+    expect(mismatches(ws)).toEqual([]);
+
+    const other = createFakeRobotRadio({ stored: { ch: 3, grp: 30 } });
+    h.runtime.sessionsByLink.set("mbregistry-uid-v", { ...other.session, linkId: "mbregistry-uid-v", deviceId: 7 } as ConnectedSession);
+    void fake;
+    ws.sent.length = 0;
+    send(ws, { type: "radio-verify", deviceId: 7 });
+    await flush();
+    expect(ws.sent.find((m) => m.type === "radio-verify-result")).toMatchObject({ status: "mismatch" });
+    expect(mismatches(ws)).toMatchObject([{ expected: 40, actual: 3 }]);
+  });
+
+  it("radio-verify for an unknown device gives a notice, and for a disconnected robot not-connected", async () => {
+    const h = await harness({ mapHub: hubFor(reservedMap(40)) });
+    h.store.upsertDevice({ id: 7, name: deviceIdToName(7), kind: "robot", at: 1 });
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    send(ws, { type: "radio-verify", deviceId: 99 });
+    send(ws, { type: "radio-verify", deviceId: 7 });
+    await flush();
+    expect(notices(ws)).toHaveLength(1);
+    expect(ws.sent.find((m) => m.type === "radio-verify-result")).toMatchObject({ deviceId: 7, status: "not-connected" });
   });
 });

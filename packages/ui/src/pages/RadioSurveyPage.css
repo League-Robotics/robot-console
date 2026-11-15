@@ -1,0 +1,60 @@
+.radio-survey-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.radio-survey-page h1 {
+  margin: 0;
+  font: 700 30px/1.1 var(--font-display);
+  letter-spacing: -0.01em;
+  color: var(--text-heading);
+}
+
+.radio-survey-back {
+  align-self: flex-start;
+  font-size: 13px;
+}
+
+.radio-survey-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.radio-survey-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.radio-survey-picker select {
+  height: 36px;
+  min-width: 14rem;
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.radio-survey-progress,
+.radio-survey-hint,
+.radio-survey-no-map {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.radio-survey-message {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--warn-bg);
+  border: 1px solid var(--status-warn-border);
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.radio-survey-chart {
+  width: 100%;
+}

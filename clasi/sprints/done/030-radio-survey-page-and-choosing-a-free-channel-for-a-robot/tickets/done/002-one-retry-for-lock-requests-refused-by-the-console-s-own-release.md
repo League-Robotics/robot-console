@@ -1,7 +1,7 @@
 ---
 id: '002'
 title: One retry for lock requests refused by the console's own release
-status: open
+status: done
 use-cases:
 - SUC-005
 depends-on: []
@@ -35,15 +35,15 @@ both failures first as failing tests.
 
 ## Acceptance Criteria
 
-- [ ] A test with a fake registry that releases the old lock 300 ms after the new
+- [x] A test with a fake registry that releases the old lock 300 ms after the new
       `lock` arrives: `mbregistryStream.open()` succeeds on a relay uid.
-- [ ] Same scenario through `reconciler` relay Switch (fake bridger/stream): the new link
+- [x] Same scenario through `reconciler` relay Switch (fake bridger/stream): the new link
       reaches connected, not failed.
-- [ ] Same scenario for a close-then-reopen through the MCP connect tools.
-- [ ] Flash lock behaves as before (existing `remoteFlash` tests pass unchanged except
+- [x] Same scenario for a close-then-reopen through the MCP connect tools.
+- [x] Flash lock behaves as before (existing `remoteFlash` tests pass unchanged except
       the retry now comes from the shared helper).
-- [ ] A lock held by a different label is refused at once with no retry.
-- [ ] An aborted `signal` stops the retry promptly.
+- [x] A lock held by a different label is refused at once with no retry.
+- [x] An aborted `signal` stops the retry promptly.
 
 ## Testing
 

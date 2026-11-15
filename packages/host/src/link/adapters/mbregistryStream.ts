@@ -46,6 +46,7 @@
 import type * as net from "node:net";
 import type { ByteStream } from "../LineLink.js";
 import { MbregistryError, type LockHolder, type LockKind, type MbregistryClient } from "../../mbregistry/client.js";
+import { selfHeldRetry } from "../../mbregistry/selfHeldRetry.js";
 import {
   FRAME_BREAK,
   FRAME_CLOSE,
@@ -275,7 +276,10 @@ class MbregistryByteStream implements MbregistryResettableStream {
     }
 
     const target = resolveStreamTarget(this.device);
-    const streamPromise = this.client.stream(this.device.uid, this.kind, target, this.label);
+    const streamPromise = selfHeldRetry(() => this.client.stream(this.device.uid, this.kind, target, this.label), {
+      label: this.label,
+      signal,
+    });
 
     return new Promise((resolve, reject) => {
       let settled = false;

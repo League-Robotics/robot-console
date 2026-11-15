@@ -97,6 +97,7 @@ import type {
   LineMessage,
   ServerMessage,
   Snapshot,
+  RadioFreeMessage,
   SnapshotDevice,
   SnapshotLink,
   SnapshotRelay,
@@ -105,6 +106,32 @@ import type {
   WifiProvisionResultMessage,
 } from "@robot-console/host/src/wsMessages.js";
 import type { WireField } from "@robot-console/protocol";
+import type {
+  AssignResult,
+  AssignStep,
+  RadioMap,
+  RadioMismatch,
+  RadioVerifyStatus,
+  SurveyState,
+} from "@robot-console/host/src/radio/radioWire.js";
+
+/** The latest notice the host sent with no `linkId`; `id` counts them so a
+ * page can tell one that arrived after it mounted. */
+export interface HostNotice {
+  id: number;
+  text: string;
+  level: "info" | "warn" | "error";
+}
+
+/** What the host last said about one robot's radio address. `save` and
+ * `free` carry the message `seq` so a dialog can tell an answer to its own
+ * request from an older one. */
+export interface RadioDeviceState {
+  free?: RadioFreeMessage;
+  save?: { seq: number; step: AssignStep | null; result: AssignResult | null };
+  mismatch?: RadioMismatch | undefined;
+  verify?: RadioVerifyStatus;
+}
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
 
@@ -438,6 +465,10 @@ interface Store {
    * once, the first time a snapshot arrives, never rescanned after. */
   pendingRadioMigrations: PendingRadioMigration[];
   radioMigrationScanned: boolean;
+  radioMap: RadioMap | undefined;
+  surveyState: SurveyState | undefined;
+  hostNotice: HostNotice | undefined;
+  radioByDevice: Map<number, RadioDeviceState>;
   listeners: Set<() => void>;
   subscribe: (cb: () => void) => () => void;
   actions: WsActions;
@@ -468,6 +499,11 @@ export interface WsActions {
    * cleared and the candidate removed from the pending list -- a
    * decline is still a resolution, not a re-prompt-next-time. */
   resolveRadioMigration: (deviceId: number, apply: boolean) => void;
+}
+
+function patchRadio(store: Store, deviceId: number, patch: Partial<RadioDeviceState>): void {
+  store.radioByDevice.set(deviceId, { ...store.radioByDevice.get(deviceId), ...patch });
+  notify(store);
 }
 
 function notify(store: Store): void {
@@ -767,6 +803,10 @@ function createStore(): Store {
     telemetryByLink: new Map(),
     pendingRadioMigrations: [],
     radioMigrationScanned: false,
+    radioMap: undefined,
+    surveyState: undefined,
+    hostNotice: undefined,
+    radioByDevice: new Map(),
     listeners,
     subscribe: (cb: () => void) => {
       listeners.add(cb);
@@ -814,9 +854,48 @@ function dispatch(store: Store, message: ServerMessage): void {
       notify(store);
       break;
     case "notice":
-      if (appendNotice(store, message)) {
+      if (message.linkId === undefined) {
+        store.hostNotice = { id: (store.hostNotice?.id ?? 0) + 1, text: message.text, level: message.level };
+        notify(store);
+      } else if (appendNotice(store, message)) {
         notify(store);
       }
+      break;
+    case "radio-map": {
+      const { type: _type, seq: _seq, ...map } = message;
+      store.radioMap = map;
+      notify(store);
+      break;
+    }
+    case "radio-free":
+      patchRadio(store, message.deviceId, { free: message });
+      break;
+    case "radio-save-state": {
+      const save =
+        message.state === "running"
+          ? { seq: message.seq, step: message.step, result: null }
+          : { seq: message.seq, step: null, result: message.result };
+      const patch: Partial<RadioDeviceState> = { save };
+      if (message.state === "result" && message.result.outcome === "done") {
+        patch.mismatch = undefined;
+      }
+      patchRadio(store, message.deviceId, patch);
+      break;
+    }
+    case "radio-mismatch": {
+      const { type: _type, seq: _seq, ...mismatch } = message;
+      patchRadio(store, message.deviceId, { mismatch });
+      break;
+    }
+    case "radio-verify-result":
+      patchRadio(store, message.deviceId, {
+        verify: message.status,
+        ...(message.status === "ok" ? { mismatch: undefined } : {}),
+      });
+      break;
+    case "survey-state":
+      store.surveyState = message.state;
+      notify(store);
       break;
     case "line":
       appendLine(store, message);
@@ -1307,6 +1386,31 @@ export function useTelemetry(linkId: string): TelemetryHandle {
 export function useRadioMigrationOffers(): PendingRadioMigration[] {
   const store = useStore();
   return useSyncExternalStore(store.subscribe, () => store.pendingRadioMigrations);
+}
+
+/** The fleet channel map, or `undefined` until the host has sent one. */
+export function useRadioMap(): RadioMap | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.radioMap);
+}
+
+/** The radio survey's state, or `undefined` while the host has none. */
+export function useSurveyState(): SurveyState | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.surveyState);
+}
+
+/** What the host last said about one robot's radio address: free channels,
+ * save progress, a stored-address mismatch, the last verify status. */
+export function useRadioDevice(deviceId: number): RadioDeviceState | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.radioByDevice.get(deviceId));
+}
+
+/** The latest notice the host sent that is not scoped to a link. */
+export function useHostNotice(): HostNotice | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.hostNotice);
 }
 
 /** The imperative surface: send a client message, and subscribe to the

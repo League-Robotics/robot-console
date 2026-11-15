@@ -197,9 +197,22 @@ export interface RegistryDevice {
  * discriminated union per type, since a client mostly just needs to
  * read `type` and forward the rest. */
 export interface WatchEvent {
-  type: "attach" | "detach" | "identity" | "lock_state" | "name_set" | "name_clear" | "peer_up" | "peer_down";
+  type: "attach" | "detach" | "identity" | "lock_state" | "name_set" | "name_clear" | "peer_up" | "peer_down" | "map_row";
   host: string;
   [key: string]: unknown;
+}
+
+export interface MapRowEvent extends WatchEvent {
+  type: "map_row";
+  name: string;
+  channel: number | null;
+  kind: "default" | "reserved" | "none";
+  conflict: boolean;
+  mismatch: boolean;
+}
+
+export function isMapRowEvent(event: WatchEvent): event is MapRowEvent {
+  return event.type === "map_row";
 }
 
 interface OkResponse {
@@ -1124,6 +1137,9 @@ export interface MbregistryClient {
   find(uid: string): Promise<RegistryDevice>;
   lock(uid: string, kind: LockKind, label?: string): Promise<void>;
   unlock(uid: string): Promise<boolean>;
+  /** Sends one request and resolves to the `ok` response; a refusal throws
+   * {@link MbregistryError} carrying the wire `code`. */
+  call(op: Record<string, unknown>): Promise<Record<string, unknown>>;
   /** `{"op": "watch"}` — an async iterable of every event from here on
    * (change-only, no snapshot on connect — call {@link list} first for
    * that), on its own dedicated connection so the control connection
@@ -1403,6 +1419,9 @@ export function createMbregistryClient(deps: MbregistryClientDeps = {}): Mbregis
     async unlock(uid: string): Promise<boolean> {
       const response = unwrap(await requireConnection().request({ op: "unlock", uid }));
       return response.released as boolean;
+    },
+    async call(op: Record<string, unknown>): Promise<Record<string, unknown>> {
+      return unwrap(await requireConnection().request(op));
     },
     watch(): AsyncIterable<WatchEvent> {
       // `watch` permanently switches its connection into event delivery,

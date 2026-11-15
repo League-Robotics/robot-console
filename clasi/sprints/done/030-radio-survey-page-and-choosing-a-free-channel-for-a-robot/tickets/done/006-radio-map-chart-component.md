@@ -1,7 +1,7 @@
 ---
 id: '006'
 title: Radio map chart component
-status: open
+status: done
 use-cases:
 - SUC-001
 depends-on:
@@ -30,12 +30,12 @@ both themes. Fixed `data-testid`s: `radio-chart`, `radio-bar-<channel>`,
 
 ## Acceptance Criteria
 
-- [ ] Ghost bar heights equal 100 - loss; a live result for the same channel replaces
+- [x] Ghost bar heights equal 100 - loss; a live result for the same channel replaces
       the ghost (only `radio-bar-<ch>` is present for it).
-- [ ] A channel with no data renders neither bar.
-- [ ] Robot labels appear at their channels; two robots on one channel both render.
-- [ ] A robot on a 10%+ loss channel carries the warning marker.
-- [ ] The channel in progress is marked.
+- [x] A channel with no data renders neither bar.
+- [x] Robot labels appear at their channels; two robots on one channel both render.
+- [x] A robot on a 10%+ loss channel carries the warning marker.
+- [x] The channel in progress is marked.
 
 ## Testing
 

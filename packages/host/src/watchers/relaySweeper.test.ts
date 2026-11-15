@@ -398,6 +398,34 @@ describe("createRelaySweepPassRunner().runOnePass", () => {
     store.close();
   });
 
+  it("reports each answering robot, and only that one, through onRobotSeen with its probed channel", async () => {
+    const store = freshStore();
+    const relayLinkId = "usb-RELAY";
+    seedRelay(store, 900001, relayLinkId, 1);
+    const answeringName = seedOwnedRobot(store, 100001, 1);
+    const silentName = seedOwnedRobot(store, 100002, 1);
+    const stream = new SweepRelayByteStream([answeringName, silentName], new Set([answeringName]), () => Date.now());
+    const seen: Array<[string, number]> = [];
+    const runner = createRelaySweepPassRunner(
+      store,
+      {
+        createSerialStream: () => stream,
+        scheduler: realScheduler,
+        now: () => Date.now(),
+        revocation: createRelayLeaseRevocation(),
+        onRobotSeen: (name, channel) => seen.push([name, channel]),
+      },
+      FAST_OPTS,
+    );
+
+    await runner.runOnePass(relayLinkId, new AbortController());
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.[0]).toBe(answeringName);
+    expect(Number.isInteger(seen[0]?.[1])).toBe(true);
+    store.close();
+  });
+
   // -------------------------------------------------------------------
   // Sprint 016 ticket 006: registry-aware radio address resolution
   // considered this call site too, but this module's own candidate

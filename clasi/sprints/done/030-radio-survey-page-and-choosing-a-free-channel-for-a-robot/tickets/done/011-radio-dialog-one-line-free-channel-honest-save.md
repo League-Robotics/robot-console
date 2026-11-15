@@ -1,14 +1,14 @@
 ---
 id: '011'
 title: 'Radio dialog: one line, free channel, honest Save'
-status: open
+status: done
 use-cases:
 - SUC-002
 - SUC-003
 - SUC-004
 depends-on:
 - '005'
-- '009'
+- 009
 - '010'
 github-issue: ''
 issue: select-a-free-channel-and-set-it-on-the-robot.md
@@ -43,14 +43,14 @@ Rework `packages/ui/src/components/RadioAddressDialog.tsx`:
 
 ## Acceptance Criteria
 
-- [ ] Channel and Group sit in one row (test asserts a shared container).
-- [ ] Select a free channel fills both fields and sends no save.
-- [ ] Each outcome above renders its message; the next-free and confirm-displacement buttons send the
+- [x] Channel and Group sit in one row (test asserts a shared container).
+- [x] Select a free channel fills both fields and sends no save.
+- [x] Each outcome above renders its message; the next-free and confirm-displacement buttons send the
       right follow-up `radio-save`.
-- [ ] `console-only` sends `set-radio-override` and shows the console-only label; `done` shows no such label.
-- [ ] A `radio-mismatch` renders the offer; a 10%+ loss channel renders the warning.
-- [ ] With the map unavailable the dialog behaves as before plus the plain message.
-- [ ] `docs/design/architecture.md` describes the new modules and messages.
+- [x] `console-only` sends `set-radio-override` and shows the console-only label; `done` shows no such label.
+- [x] A `radio-mismatch` renders the offer; a 10%+ loss channel renders the warning.
+- [x] With the map unavailable the dialog behaves as before plus the plain message.
+- [x] `docs/design/architecture.md` describes the new modules and messages.
 
 ## Testing
 

@@ -1,7 +1,7 @@
 ---
 id: '030'
 title: Radio survey page and choosing a free channel for a robot
-status: ticketing
+status: done
 branch: sprint/030-radio-survey-page-and-choosing-a-free-channel-for-a-robot
 use-cases: []
 issues:
@@ -161,11 +161,12 @@ existing calibration-style event parser (`ev` field `<verb>.<suffix>`).
 |---|---|
 | `RUN _radioshow` | `{"ev":"radiostore.values","ch":63,"grp":30,"stored":1,"use_ch":12,"use_grp":30,"src":"name"}` |
 | `RUN _radioset <channel> <group>` | the same `radiostore.values` line, read back after the write |
-| `RUN _radioclear` | `radiostore.values` with `"stored":0,"ch":null,"grp":null` |
+| `RUN _radioclear` | `radiostore.values` with `"stored":0` and no `ch`/`grp` fields |
 | `RUN _radioset` with a bad value | `{"ev":"radiostore.fail","why":"range"}` (or `"args"` for a wrong count or non-integers); nothing is written |
 
-Field meaning: `ch`/`grp` are the stored values (JSON `null` when none is
-stored, with `stored` 0). `use_ch`/`use_grp` are the address the radio is running
+Field meaning: `ch`/`grp` are the stored values (omitted when none is stored,
+with `stored` 0; the firmware's report builder has no null, and the console also
+accepts `null`). `use_ch`/`use_grp` are the address the radio is running
 this boot. `src` is how the in-use address was chosen: `"program"` (the compiled
 program called `setupRadio`), `"stored"`, or `"name"`. Ranges: channel 0-83,
 group 0-255. `_radioset`/`_radioclear` change storage only; the in-use address
@@ -174,7 +175,8 @@ changes at the next boot, and the console sends `RUN _reboot`. Boot order
 be `#`-prefixed so they survive a re-flash.
 
 Capability detection: a robot that does not answer `_radioshow` with a
-`radiostore.*` line within 1500 ms (silence, or a nack) is treated as
+`radiostore.*` line within 1500 ms (silence, a nack, or an ack with no such line)
+is treated as
 "firmware without the stored radio setting". The console also sends nothing
 else that depends on the commands. Only `radio/robotRadioStore.ts` parses these
 lines, so a change to the format changes that file and its tests.

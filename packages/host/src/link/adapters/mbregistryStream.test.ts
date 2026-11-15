@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMbregistryClient, type LockKind, type MbregistryClient } from "../../mbregistry/client.js";
 import { FRAME_BREAK, FRAME_CLOSE, FRAME_DATA, FRAME_SET_DTR, FRAME_SET_RTS, HEADER_SIZE, encodeFrame } from "../../mbregistry/streamFrame.js";
+import { delayedReleaseRegistry } from "../../mbregistry/__fixtures__/delayedReleaseRegistry.js";
 import { mbregistryStream, resolveFlashPlan, type FlashPlanClient, type MbregistryStreamDevice } from "./mbregistryStream.js";
 
 // ---------------------------------------------------------------------------
@@ -366,5 +367,36 @@ describe("resolveFlashPlan", () => {
     expect(() =>
       resolveFlashPlan(device, client({ resolvedEndpoint: { kind: "tcp", host: "10.0.0.9", port: 4795 }, remotePort: undefined })),
     ).toThrow(/local-uid/);
+  });
+});
+
+describe("mbregistryStream -- lock still held by this console's own just-closed session", () => {
+  it("open() on a relay uid succeeds once the old lock releases 300 ms after the new lock arrives", async () => {
+    const registry = delayedReleaseRegistry();
+    registry.hold("relay-1", "robot-console", 300);
+    const stream = mbregistryStream({ uid: "relay-1" }, { client: registry.client, kind: "relay", label: "robot-console" });
+    await stream.open(new AbortController().signal);
+    expect(registry.streamCalls).toBeGreaterThan(1);
+    expect(registry.isHeld("relay-1")).toBe(true);
+  });
+
+  it("open() refuses at once, without retrying, when a different label holds the lock", async () => {
+    const registry = delayedReleaseRegistry();
+    registry.hold("relay-2", "alice-laptop", 300);
+    const stream = mbregistryStream({ uid: "relay-2" }, { client: registry.client, kind: "relay", label: "robot-console" });
+    await expect(stream.open(new AbortController().signal)).rejects.toThrow("in use by alice-laptop");
+    expect(registry.streamCalls).toBe(1);
+  });
+
+  it("an aborted signal stops the retry promptly", async () => {
+    const registry = delayedReleaseRegistry();
+    registry.hold("relay-3", "robot-console", 60_000);
+    const controller = new AbortController();
+    const stream = mbregistryStream({ uid: "relay-3" }, { client: registry.client, kind: "relay", label: "robot-console" });
+    const opening = stream.open(controller.signal);
+    setTimeout(() => controller.abort(new Error("cancelled")), 50);
+    const started = Date.now();
+    await expect(opening).rejects.toThrow("cancelled");
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });

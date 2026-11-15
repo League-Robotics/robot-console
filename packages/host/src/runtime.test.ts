@@ -59,6 +59,7 @@ function fakeDeps() {
     find: vi.fn(),
     lock: vi.fn(),
     unlock: vi.fn(),
+    call: vi.fn(),
     watch: vi.fn(),
     stream: vi.fn(),
     resolvedEndpoint: undefined,

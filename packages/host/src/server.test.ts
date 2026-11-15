@@ -1707,6 +1707,7 @@ function fakeMbregistryClient(
     find: vi.fn(async () => device),
     lock: vi.fn(),
     unlock: vi.fn(),
+    call: vi.fn(),
     watch: vi.fn(),
     stream: vi.fn(),
     resolvedEndpoint,

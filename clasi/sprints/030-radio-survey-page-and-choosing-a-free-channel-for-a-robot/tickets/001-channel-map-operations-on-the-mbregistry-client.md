@@ -1,7 +1,7 @@
 ---
 id: '001'
 title: Channel-map operations on the mbregistry client
-status: open
+status: done
 use-cases:
 - SUC-001
 - SUC-002
@@ -32,13 +32,13 @@ reports and map rows. A helper `isMapUnavailable(err)` is true for
 
 ## Acceptance Criteria
 
-- [ ] `MbregistryClient.call` exists; every test fake of `MbregistryClient` is updated
+- [x] `MbregistryClient.call` exists; every test fake of `MbregistryClient` is updated
       and `npm run typecheck` passes.
-- [ ] Each wrapper sends the documented request and returns the typed answer.
-- [ ] `watch()` yields `map_row` events with `conflict` and `mismatch`.
-- [ ] `isMapUnavailable` is true for `no_channel_map` and `invalid_request`, false
+- [x] Each wrapper sends the documented request and returns the typed answer.
+- [x] `watch()` yields `map_row` events with `conflict` and `mismatch`.
+- [x] `isMapUnavailable` is true for `no_channel_map` and `invalid_request`, false
       for `held`, `claimed`, `not_owner`, `unknown_claim`.
-- [ ] No comments beyond what a non-obvious line needs.
+- [x] No comments beyond what a non-obvious line needs.
 
 ## Testing
 

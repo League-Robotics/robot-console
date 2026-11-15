@@ -1,5 +1,13 @@
 ---
-status: pending
+status: in-progress
+sprint: '030'
+tickets:
+- 030-001
+- 030-003
+- 030-004
+- 030-005
+- 030-006
+- 030-007
 ---
 
 # Radio Survey page: measure channels between two bridges and show the fleet channel map

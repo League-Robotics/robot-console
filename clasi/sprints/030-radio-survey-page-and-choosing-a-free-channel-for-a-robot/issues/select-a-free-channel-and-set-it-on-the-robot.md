@@ -1,5 +1,11 @@
 ---
-status: pending
+status: in-progress
+sprint: '030'
+tickets:
+- 030-008
+- 030-009
+- 030-010
+- 030-011
 ---
 
 # Radio dialog: one-line channel and group, "Select a free channel", and a Save that sets the robot

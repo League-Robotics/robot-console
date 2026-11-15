@@ -1,5 +1,6 @@
 ---
 status: pending
+sprint: '030'
 ---
 
 # An mbregistry flash is refused as "in use by <this console>" because the flash lock request races the console's own session close

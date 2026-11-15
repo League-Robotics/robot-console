@@ -1,5 +1,8 @@
 ---
-status: pending
+status: in-progress
+sprint: '030'
+tickets:
+- 030-002
 ---
 
 # Relay "Switch" fails with "in use" on an mbregistry relay

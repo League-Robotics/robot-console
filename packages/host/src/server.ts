@@ -121,6 +121,9 @@ import {
   flashViaMbregistry as defaultFlashViaMbregistry,
 } from "./mbregistry/remoteFlash.js";
 import { parseHostPort, type MbregistryClient } from "./mbregistry/client.js";
+import type { FreeChannel } from "./radio/radioWire.js";
+import { assignRadio, freeChannels, radioGroupForName } from "./radio/assign.js";
+import { isMapUnavailable } from "./mbregistry/channelMap.js";
 import { createMapHub, type MapHub } from "./radio/mapHub.js";
 import { createHostSurvey, surveyRelayProblem } from "./radio/surveyHost.js";
 import type { Survey } from "./radio/survey.js";
@@ -315,6 +318,8 @@ export interface StartServerOptions {
   survey?: Survey;
   /** Injectable channel-map hub; defaults to one built on `mbregistryClient`. */
   mapHub?: MapHub;
+  /** Injectable radio-save engine; defaults to {@link assignRadio}. */
+  assignRadio?: typeof assignRadio;
   /** Injectable `WebSocketServer` construction — defaults to a real
    * `new WebSocketServer({server: httpServer, maxPayload})`. See
    * {@link WebSocketServerLike}. */
@@ -525,6 +530,9 @@ function listen(server: HttpServer, port: number, host: string): Promise<void> {
 function usbSerialFromLinkId(linkId: string): string | undefined {
   return linkId.startsWith("usb-") ? linkId.slice("usb-".length) : undefined;
 }
+
+const RADIO_REOPEN_TIMEOUT_MS = 20_000;
+const RADIO_REOPEN_POLL_MS = 500;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -1397,6 +1405,117 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     }
     if (ws.readyState === WS_OPEN) {
       ws.send(JSON.stringify(radioMapMessage()));
+    }
+  });
+
+  const savingDevices = new Set<number>();
+
+  function deviceNameOf(deviceId: number): string | undefined {
+    return store.projectionRows().devices.find((d) => d.id === deviceId)?.name;
+  }
+
+  function sessionForDevice(deviceId: number): ConnectedSession | undefined {
+    for (const session of runtime.reconciler.sessions.values()) {
+      if (session.deviceId === deviceId) {
+        return session;
+      }
+    }
+    return undefined;
+  }
+
+  async function reopenedSession(deviceId: number, previous: ConnectedSession): Promise<ConnectedSession | undefined> {
+    const deadline = Date.now() + RADIO_REOPEN_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const found = sessionForDevice(deviceId);
+      if (found !== undefined && found !== previous) {
+        return found;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RADIO_REOPEN_POLL_MS));
+    }
+    return undefined;
+  }
+
+  handlers.set("radio-save", async (ws, message) => {
+    if (message.type !== "radio-save") {
+      return;
+    }
+    const { deviceId } = message;
+    if (deviceNameOf(deviceId) === undefined) {
+      sendNotice(undefined, "warn", `radio save: device ${deviceId} is unknown`);
+      return;
+    }
+    if (savingDevices.has(deviceId)) {
+      sendNotice(undefined, "warn", `radio save: device ${deviceId} is already being saved`);
+      return;
+    }
+    savingDevices.add(deviceId);
+    const reply = (body: object): void => {
+      if (ws.readyState === WS_OPEN) {
+        ws.send(JSON.stringify({ ...body, seq: nextSeq() }));
+      }
+    };
+    try {
+      const result = await (options.assignRadio ?? assignRadio)(
+        {
+          deviceId,
+          channel: message.channel,
+          group: message.group,
+          ...(message.confirmDisplace === true ? { confirmDisplace: true } : {}),
+        },
+        {
+          client: mbregistryClient,
+          findSession: sessionForDevice,
+          deviceName: deviceNameOf,
+          recordOverride: (id, channel, group) => store.setRadioOverride(id, channel, group),
+          reopen: reopenedSession,
+          onProgress: (step) => reply({ type: "radio-save-state", deviceId, state: "running", step }),
+        },
+      );
+      reply({ type: "radio-save-state", deviceId, state: "result", result });
+      void mapHub?.refresh().catch(() => {});
+    } catch (error) {
+      sendNotice(undefined, "warn", `radio save failed: ${errorMessage(error)}`);
+    } finally {
+      savingDevices.delete(deviceId);
+    }
+  });
+
+  handlers.set("radio-free-channels", async (ws, message) => {
+    if (message.type !== "radio-free-channels") {
+      return;
+    }
+    const { deviceId } = message;
+    const name = deviceNameOf(deviceId);
+    if (name === undefined) {
+      sendNotice(undefined, "warn", `radio free channels: device ${deviceId} is unknown`);
+      return;
+    }
+    const answer = (available: boolean, channels: FreeChannel[]): void => {
+      if (ws.readyState === WS_OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: "radio-free",
+            deviceId,
+            available,
+            channels,
+            group: radioGroupForName(name),
+            seq: nextSeq(),
+          } satisfies ServerMessage),
+        );
+      }
+    };
+    if (!mbregistryClient) {
+      answer(false, []);
+      return;
+    }
+    try {
+      answer(true, await freeChannels(mbregistryClient));
+    } catch (error) {
+      if (isMapUnavailable(error)) {
+        answer(false, []);
+      } else {
+        sendNotice(undefined, "warn", `radio free channels failed: ${errorMessage(error)}`);
+      }
     }
   });
 

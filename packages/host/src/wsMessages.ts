@@ -95,7 +95,7 @@
 
 import { isHardwareRadioPair } from "@robot-console/protocol";
 import type { WireField } from "@robot-console/protocol";
-import type { RadioMap, SurveyState } from "./radio/radioWire.js";
+import type { AssignResult, AssignStep, FreeChannel, RadioMap, SurveyState } from "./radio/radioWire.js";
 
 /** Which firmware a flash operation targets, when the source is a
  * configured release build. `"relay"` is the radio-relay board's
@@ -805,6 +805,41 @@ export interface RadioMapGetMessage {
   type: "radio-map-get";
 }
 
+/** Client -> server: set a robot's radio address (reserve, write, read
+ * back, commit). Answered to this client alone with `radio-save-state`
+ * messages: `running` per step, then one `result`. */
+export interface RadioSaveMessage {
+  type: "radio-save";
+  deviceId: number;
+  channel: number;
+  group: number;
+  confirmDisplace?: true;
+}
+
+/** Client -> server: ask for the free channels for one device, answered
+ * to this client alone with a {@link RadioFreeMessage}. */
+export interface RadioFreeChannelsMessage {
+  type: "radio-free-channels";
+  deviceId: number;
+}
+
+/** Server -> client: progress of a `radio-save`, to the requester. */
+export type RadioSaveStateMessage =
+  | { type: "radio-save-state"; deviceId: number; state: "running"; step: AssignStep; seq: number }
+  | { type: "radio-save-state"; deviceId: number; state: "result"; result: AssignResult; seq: number };
+
+/** Server -> client: free channels, best first, with the registry's loss
+ * scores, and the device's name-derived group (null when its name has none).
+ * `available: false` means the registry has no channel map. */
+export interface RadioFreeMessage {
+  type: "radio-free";
+  deviceId: number;
+  available: boolean;
+  channels: FreeChannel[];
+  group: number | null;
+  seq: number;
+}
+
 /** Server -> client: the whole survey state, on every change and to a
  * newly connected client. */
 export interface SurveyStateMessage {
@@ -835,6 +870,8 @@ export type ClientMessage =
   | SurveyStartMessage
   | SurveyStopMessage
   | RadioMapGetMessage
+  | RadioSaveMessage
+  | RadioFreeChannelsMessage
   | GetWifiCredentialsMessage
   | SetWifiCredentialsMessage
   | ProvisionWifiMessage;
@@ -900,7 +937,9 @@ export type ServerMessage =
   | WifiCredentialsMessage
   | WifiProvisionResultMessage
   | SurveyStateMessage
-  | RadioMapMessage;
+  | RadioMapMessage
+  | RadioSaveStateMessage
+  | RadioFreeMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -1000,6 +1039,24 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return { type: "survey-stop" };
     case "radio-map-get":
       return { type: "radio-map-get" };
+    case "radio-save":
+      return Number.isInteger(value.deviceId) &&
+        Number.isInteger(value.channel) &&
+        Number.isInteger(value.group) &&
+        isHardwareRadioPair(value.channel as number, value.group as number) &&
+        (value.confirmDisplace === undefined || typeof value.confirmDisplace === "boolean")
+        ? {
+            type: "radio-save",
+            deviceId: value.deviceId as number,
+            channel: value.channel as number,
+            group: value.group as number,
+            ...(value.confirmDisplace === true ? { confirmDisplace: true as const } : {}),
+          }
+        : undefined;
+    case "radio-free-channels":
+      return Number.isInteger(value.deviceId)
+        ? { type: "radio-free-channels", deviceId: value.deviceId as number }
+        : undefined;
     case "get-wifi-credentials":
       return value.reveal === true ? { type: "get-wifi-credentials", reveal: true } : { type: "get-wifi-credentials" };
     case "set-wifi-credentials":

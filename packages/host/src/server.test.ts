@@ -43,7 +43,7 @@ import type { MbflashOutcome } from "./connect/mbflashClient.js";
 import type { DaplinkDevice } from "./devices.js";
 import type { MbregistryClient, RegistryDevice } from "./mbregistry/client.js";
 import type { LocalFlashTarget, RemoteFlashTarget } from "./mbregistry/remoteFlash.js";
-import type { RadioMap, SurveyState } from "./radio/radioWire.js";
+import type { AssignResult, FreeChannel, RadioMap, SurveyState } from "./radio/radioWire.js";
 
 // ---------------------------------------------------------------------
 // Fakes
@@ -2564,5 +2564,82 @@ describe("server.ts: radio survey and channel map", () => {
     await flush();
     expect((ws.sent.find((m) => m.type === "radio-map") as RadioMap).available).toBe(false);
     expect(notices(ws)).toHaveLength(1);
+  });
+
+  describe("radio-save and radio-free-channels", () => {
+    function seedRobot(h: Harness): void {
+      h.store.upsertDevice({ id: 7, name: deviceIdToName(7), kind: "robot", at: 1 });
+    }
+
+    it("radio-save replies to the asker with each step and then the result, and refreshes the map", async () => {
+      const { hub } = fakeHub(emptyMap);
+      const result: AssignResult = { outcome: "done", channel: 40, group: 30, displaces: null, warning: null };
+      const assign = vi.fn(async (_request: unknown, deps: { onProgress?: (step: "reserving") => void }) => {
+        deps.onProgress?.("reserving");
+        return result;
+      });
+      const h = await harness({ mapHub: hub, assignRadio: assign as never });
+      seedRobot(h);
+      const a = fakeWebSocket();
+      const b = fakeWebSocket();
+      h.wss.triggerConnection(a);
+      h.wss.triggerConnection(b);
+      send(a, { type: "radio-save", deviceId: 7, channel: 40, group: 30, confirmDisplace: true });
+      await flush();
+      expect(assign.mock.calls[0]?.[0]).toEqual({ deviceId: 7, channel: 40, group: 30, confirmDisplace: true });
+      const states = a.sent.filter((m) => m.type === "radio-save-state");
+      expect(states).toMatchObject([
+        { deviceId: 7, state: "running", step: "reserving" },
+        { deviceId: 7, state: "result", result },
+      ]);
+      expect(b.sent.some((m) => m.type === "radio-save-state")).toBe(false);
+      expect(hub.refresh).toHaveBeenCalled();
+    });
+
+    it("radio-save for an unknown device or a malformed message gives a notice and calls nothing", async () => {
+      const { hub } = fakeHub(emptyMap);
+      const assign = vi.fn();
+      const h = await harness({ mapHub: hub, assignRadio: assign as never });
+      const ws = fakeWebSocket();
+      h.wss.triggerConnection(ws);
+      send(ws, { type: "radio-save", deviceId: 99, channel: 40, group: 30 });
+      send(ws, { type: "radio-save", deviceId: 7, channel: "40", group: 30 });
+      send(ws, { type: "radio-save", deviceId: 7, channel: 200, group: 30 });
+      await flush();
+      expect(assign).not.toHaveBeenCalled();
+      expect(notices(ws)).toHaveLength(3);
+    });
+
+    it("radio-free-channels answers the free channels and the name-derived group", async () => {
+      const { hub } = fakeHub(emptyMap);
+      const channels: FreeChannel[] = [{ channel: 40, score: null, reports: 0, newest: null, occupant: null }];
+      const client = {
+        call: vi.fn(async (op: { op: string }) =>
+          op.op === "map_free" ? { channels: [40] } : { network_mac: null, scores: [] },
+        ),
+      };
+      const h = await harness({ mapHub: hub, mbregistryClient: client as never });
+      seedRobot(h);
+      const ws = fakeWebSocket();
+      h.wss.triggerConnection(ws);
+      send(ws, { type: "radio-free-channels", deviceId: 7 });
+      await flush();
+      expect(ws.sent.find((m) => m.type === "radio-free")).toMatchObject({
+        deviceId: 7,
+        available: true,
+        channels,
+        group: nameToRadioAddress(deviceIdToName(7)).group,
+      });
+    });
+
+    it("radio-free-channels without a registry answers available:false", async () => {
+      const h = await harness();
+      seedRobot(h);
+      const ws = fakeWebSocket();
+      h.wss.triggerConnection(ws);
+      send(ws, { type: "radio-free-channels", deviceId: 7 });
+      await flush();
+      expect(ws.sent.find((m) => m.type === "radio-free")).toMatchObject({ available: false, channels: [] });
+    });
   });
 });

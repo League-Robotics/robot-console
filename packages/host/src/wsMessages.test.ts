@@ -246,6 +246,49 @@ describe("parseClientMessage", () => {
     });
   });
 
+  describe("radio-save and radio-free-channels", () => {
+    it("accepts a well-formed radio-save, with or without confirmDisplace", () => {
+      expect(parseClientMessage({ type: "radio-save", deviceId: 7, channel: 40, group: 30 })).toEqual({
+        type: "radio-save",
+        deviceId: 7,
+        channel: 40,
+        group: 30,
+      });
+      expect(parseClientMessage({ type: "radio-save", deviceId: 7, channel: 40, group: 30, confirmDisplace: true })).toEqual({
+        type: "radio-save",
+        deviceId: 7,
+        channel: 40,
+        group: 30,
+        confirmDisplace: true,
+      });
+    });
+
+    it("rejects a radio-save with a bad device, channel, group or confirm flag", () => {
+      const ok = { type: "radio-save", deviceId: 7, channel: 40, group: 30 };
+      for (const bad of [
+        { deviceId: "7" },
+        { deviceId: 1.5 },
+        { channel: 84 },
+        { channel: -1 },
+        { channel: "40" },
+        { group: 256 },
+        { group: undefined },
+        { confirmDisplace: "yes" },
+      ]) {
+        expect(parseClientMessage({ ...ok, ...bad })).toBeUndefined();
+      }
+    });
+
+    it("accepts radio-free-channels with an integer device and rejects other shapes", () => {
+      expect(parseClientMessage({ type: "radio-free-channels", deviceId: 7 })).toEqual({
+        type: "radio-free-channels",
+        deviceId: 7,
+      });
+      expect(parseClientMessage({ type: "radio-free-channels" })).toBeUndefined();
+      expect(parseClientMessage({ type: "radio-free-channels", deviceId: "7" })).toBeUndefined();
+    });
+  });
+
   describe("set-radio-override", () => {
     it("accepts a well-formed {channel, group} message", () => {
       expect(parseClientMessage({ type: "set-radio-override", deviceId: 1198504156, channel: 41, group: 3 })).toEqual({

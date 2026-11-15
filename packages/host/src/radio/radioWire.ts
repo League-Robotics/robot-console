@@ -46,3 +46,33 @@ export interface SurveyState {
   error: string | null;
   notice: string | null;
 }
+
+export type AssignStep = "checking" | "reserving" | "writing" | "committing" | "rebooting" | "verifying";
+
+export type ConsoleOnlyReason = "not-writable" | "old-firmware" | "not-owner" | "no-channel-map" | "no-registry";
+
+export type RefusedCode = "held" | "claimed" | "recent" | "no_channel" | "channel_out_of_range";
+
+export type FailedStage = "check" | "reserve" | "write" | "read-back" | "commit" | "expired";
+
+export type AssignResult =
+  | { outcome: "done"; channel: number; group: number; displaces: string | null; warning: string | null }
+  | { outcome: "console-only"; reason: ConsoleOnlyReason; channel: number; group: number; message: string }
+  | {
+      outcome: "refused";
+      code: RefusedCode;
+      channel: number;
+      holder: string | null;
+      nextFree: number | null;
+      message: string;
+    }
+  | { outcome: "needs-confirm"; channel: number; displaces: string }
+  | { outcome: "failed"; stage: FailedStage; code: string | null; message: string };
+
+export interface FreeChannel {
+  channel: number;
+  score: number | null;
+  reports: number;
+  newest: number | null;
+  occupant: string | null;
+}

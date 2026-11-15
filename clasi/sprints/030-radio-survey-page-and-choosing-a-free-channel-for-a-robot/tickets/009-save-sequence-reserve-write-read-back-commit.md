@@ -1,13 +1,13 @@
 ---
-id: '009'
+id: 009
 title: 'Save sequence: reserve, write, read back, commit'
-status: open
+status: done
 use-cases:
 - SUC-002
 - SUC-003
 depends-on:
 - '001'
-- '008'
+- 008
 github-issue: ''
 issue: select-a-free-channel-and-set-it-on-the-robot.md
 completes_issue: false
@@ -45,14 +45,14 @@ Every outcome other than `done` leaves the registry without a dangling claim.
 
 ## Acceptance Criteria
 
-- [ ] Happy path against the fake robot and a fake registry: reserve, set, read back, commit, override
+- [x] Happy path against the fake robot and a fake registry: reserve, set, read back, commit, override
       stored, reboot, verification, in that order.
-- [ ] Each refusal path above is tested, including that a failed write calls `map_release` and a
+- [x] Each refusal path above is tested, including that a failed write calls `map_release` and a
       displacement without confirmation leaves nothing reserved.
-- [ ] Old firmware and a non-local robot yield `console-only` and send no reserve (or release at once).
-- [ ] A commit attempted after 26 s is not sent.
-- [ ] `radio-free` returns free channels in registry order with scores and the derived group.
-- [ ] The WS handlers reject malformed messages.
+- [x] Old firmware and a non-local robot yield `console-only` and send no reserve (or release at once).
+- [x] A commit attempted after 26 s is not sent.
+- [x] `radio-free` returns free channels in registry order with scores and the derived group.
+- [x] The WS handlers reject malformed messages.
 
 ## Testing
 

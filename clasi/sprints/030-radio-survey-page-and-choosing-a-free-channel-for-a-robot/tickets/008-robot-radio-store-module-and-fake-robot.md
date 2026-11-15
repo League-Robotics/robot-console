@@ -1,7 +1,7 @@
 ---
-id: '008'
+id: 008
 title: Robot radio store module and fake robot
-status: open
+status: done
 use-cases:
 - SUC-002
 - SUC-003
@@ -34,13 +34,13 @@ detection rule) so the firmware session can implement to it.
 
 ## Acceptance Criteria
 
-- [ ] `show`/`set`/`clear` send exactly the documented lines and return the parsed values.
-- [ ] A `radiostore.fail` reply yields `rejected` with its `why`; nothing else is sent.
-- [ ] Silence and a nack both yield `unsupported`.
-- [ ] Parsing tolerates unrelated lines (`DBG:`, status) in the same reply window.
-- [ ] The fake robot passes the same suite as the parser's expected lines; its old-firmware
+- [x] `show`/`set`/`clear` send exactly the documented lines and return the parsed values.
+- [x] A `radiostore.fail` reply yields `rejected` with its `why`; nothing else is sent.
+- [x] Silence and a nack both yield `unsupported`.
+- [x] Parsing tolerates unrelated lines (`DBG:`, status) in the same reply window.
+- [x] The fake robot passes the same suite as the parser's expected lines; its old-firmware
       mode yields `unsupported`.
-- [ ] The contract doc exists and matches sprint.md.
+- [x] The contract doc exists and matches sprint.md.
 
 ## Testing
 

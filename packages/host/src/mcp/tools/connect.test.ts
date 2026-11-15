@@ -30,6 +30,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerConnectTools, GATED_MOTION_VERBS, type ConnectToolsDeps, type ConnectToolsReconciler } from "./connect.js";
 import { openStore, Store } from "../../store/index.js";
+import { delayedReleaseRegistry } from "../../mbregistry/__fixtures__/delayedReleaseRegistry.js";
+import { mbregistryStream, type MbregistryResettableStream } from "../../link/adapters/mbregistryStream.js";
 import type { ConnectedSession } from "../../connect/connector.js";
 
 // ---------------------------------------------------------------------
@@ -523,6 +525,38 @@ describe("send_command", () => {
       const h = await makeHarness(store);
       const result = await h.client.callTool({ name: "send_command", arguments: {} });
       expect(result.isError).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe("close_session then open_session on an mbregistry relay", () => {
+  it("the reopen succeeds although the registry still shows the console's own lock from the close", async () => {
+    const store = openStore({ filePath: ":memory:" });
+    const registry = delayedReleaseRegistry();
+    let current: MbregistryResettableStream | undefined;
+    const open = async () => {
+      const stream = mbregistryStream({ uid: "relay-uid" }, { client: registry.client, kind: "relay", label: "robot-console" });
+      await stream.open(new AbortController().signal);
+      current = stream;
+      store.openSession("link-1", Date.now());
+      return {};
+    };
+    const requestClose = vi.fn(async () => {
+      await current?.close();
+      registry.hold("relay-uid", "robot-console", 300);
+    });
+    const reconciler = { ...fakeReconciler({ requestOpen: vi.fn(open) }), requestClose };
+    try {
+      store.upsertLink({ id: "link-1", transport: "usb", address: {}, at: 1 });
+      const h = await makeHarness(store, { reconciler });
+      const first = await h.client.callTool({ name: "open_session", arguments: { linkId: "link-1" } });
+      expect(first.isError).toBeFalsy();
+      await h.client.callTool({ name: "close_session", arguments: { linkId: "link-1" } });
+      const reopened = await h.client.callTool({ name: "open_session", arguments: { linkId: "link-1" } });
+      expect(reopened.isError).toBeFalsy();
+      expect(registry.isHeld("relay-uid")).toBe(true);
     } finally {
       store.close();
     }

@@ -79,6 +79,8 @@ import * as os from "node:os";
 import * as nodePath from "node:path";
 import { LineReassembler } from "../link/lineStream.js";
 import type { FlashOutcome, FlashPhase } from "../flash.js";
+import { MbregistryError } from "./client.js";
+import { SELF_HELD_RETRY_MS, selfHeldRetry } from "./selfHeldRetry.js";
 
 /** Where `send_hex`/`flash` are sent — always a concrete TCP endpoint,
  * resolved by the caller (`link/adapters/mbregistryStream.ts`'s
@@ -126,8 +128,7 @@ export const FLASH_CONNECT_TIMEOUT_MS = 10_000;
 
 /** How long a `lock`(`flash`) refused because this console's own label
  * holds the board keeps retrying before giving up. */
-export const SELF_HELD_RETRY_MS = 3_000;
-const SELF_HELD_RETRY_POLL_MS = 200;
+export { SELF_HELD_RETRY_MS };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -291,20 +292,27 @@ async function runFlashLock(
   if (label !== undefined) {
     lockOp.label = label;
   }
-  const deadline = Date.now() + selfHeldRetryMs;
   let lockResponse: Record<string, unknown>;
-  for (;;) {
-    wire.write(lockOp);
-    lockResponse = JSON.parse(await wire.nextLine()) as Record<string, unknown>;
-    if (lockResponse.ok === true || lockResponse.code !== "locked" || !isHeldBy(lockResponse.holder, label)) {
-      break;
+  try {
+    lockResponse = await selfHeldRetry(
+      async () => {
+        wire.write(lockOp);
+        const response = JSON.parse(await wire.nextLine()) as Record<string, unknown>;
+        if (response.ok !== true && response.code === "locked") {
+          throw new MbregistryError(String(response.error ?? "locked"), "locked", response);
+        }
+        return response;
+      },
+      { label, budgetMs: selfHeldRetryMs },
+    );
+  } catch (err) {
+    if (!(err instanceof MbregistryError)) {
+      throw err;
     }
-    // Held by this console's own just-closed serial session: mbregistry
-    // has not finished releasing it yet. Give it a moment.
-    if (Date.now() >= deadline) {
-      return ownerUnavailable("this console still has the board open -- try flashing again");
-    }
-    await new Promise((resolve) => setTimeout(resolve, SELF_HELD_RETRY_POLL_MS));
+    const holder = err.details?.holder;
+    return isHeldBy(holder, label)
+      ? ownerUnavailable("this console still has the board open -- try flashing again")
+      : ownerUnavailable(formatLockedMessage(holder as { label?: unknown } | undefined));
   }
   if (lockResponse.ok !== true) {
     if (lockResponse.code === "locked") {

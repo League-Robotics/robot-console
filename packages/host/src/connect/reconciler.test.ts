@@ -12,6 +12,8 @@ import {
   type ReconcilerRows,
   type Transport,
 } from "../store/index.js";
+import { delayedReleaseRegistry, type DelayedReleaseRegistry } from "../mbregistry/__fixtures__/delayedReleaseRegistry.js";
+import { mbregistryStream } from "../link/adapters/mbregistryStream.js";
 import { FakeByteStream } from "../link/__fixtures__/FakeByteStream.js";
 import { realScheduler, type Scheduler } from "../link/pacing.js";
 import { createConnector, type Connector, type ConnectedSession } from "./connector.js";
@@ -659,6 +661,27 @@ class RelayByteStream extends FakeByteStream {
   }
 }
 
+/** A relay port whose open() first takes the registry lock, and whose close()
+ * leaves the registry still showing this console's lock for a while. */
+class RegistryRelayByteStream extends RelayByteStream {
+  constructor(
+    banner: string,
+    private readonly registry: DelayedReleaseRegistry,
+  ) {
+    super(banner);
+  }
+  override async open(signal: AbortSignal): Promise<void> {
+    await mbregistryStream({ uid: "relay-uid" }, { client: this.registry.client, kind: "relay", label: "robot-console" }).open(signal);
+    const opened = super.open(signal);
+    this.resolveOpen();
+    await opened;
+  }
+  override close(): Promise<void> {
+    this.registry.hold("relay-uid", "robot-console", 300);
+    return super.close();
+  }
+}
+
 describe("startReconciler -- in-flight dedupe (acceptance criterion 3)", () => {
   let dir: string;
   let store: Store;
@@ -991,6 +1014,31 @@ describe("startReconciler -- executor integration (real connector, fake ByteStre
       const rowB = store.snapshotRows().links.find((l) => l.id === "radio-B");
       expect(rowB?.state).toBe("connected");
       expect(store.snapshotRows().sessions.find((s) => s.link_id === "radio-B")).toBeDefined();
+    } finally {
+      await reconciler.stop();
+    }
+  }, 10_000);
+
+  it("a relay child switch reaches connected when the registry still shows this console's own lock for the old child", async () => {
+    store.upsertLink({ id: "usb-RELAY", transport: "usb", address: { path: "/dev/cu.relay" }, at: 1 });
+    for (const [id, channel, group] of [["radio-A", 47, 60], ["radio-B", 49, 61]] as const) {
+      store.upsertLink({ id, transport: "radio", address: { relayLinkId: "usb-RELAY", channel, group }, at: 1 });
+      store.setLinkState({ id, state: "connectable", at: 1 });
+    }
+    const registry = delayedReleaseRegistry();
+    const connector = createConnector(store, {
+      createSerialStream: () => new RegistryRelayByteStream(ROBOT_BANNER, registry),
+      scheduler: realScheduler,
+      now: () => NOW,
+    });
+
+    const reconciler = startReconciler(store, { connector, now: () => NOW, tickIntervalMs: 1_000_000 });
+    try {
+      await reconciler.requestOpen("radio-A");
+      await reconciler.requestOpen("radio-B");
+
+      expect(store.snapshotRows().links.find((l) => l.id === "radio-A")?.state).toBe("closed_by_user");
+      expect(store.snapshotRows().links.find((l) => l.id === "radio-B")?.state).toBe("connected");
     } finally {
       await reconciler.stop();
     }

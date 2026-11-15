@@ -1,7 +1,7 @@
 ---
 id: '003'
 title: Survey channel ordering
-status: open
+status: in-progress
 use-cases:
 - SUC-001
 depends-on: []

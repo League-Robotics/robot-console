@@ -423,10 +423,16 @@ export function startMbregistryWatcher(store: Store, deps: MbregistryWatcherDeps
    * `no-answer` in its CLI: blank, or running something else. */
   const NO_ANNOUNCE_STATE = "attached_no_announce";
 
+  /** Unplugged, or plugged into a peer host this registry cannot reach
+   * right now -- either way nothing can open or flash it. */
+  function isGone(device: RegistryDevice): boolean {
+    return device.state === DISCONNECTED_STATE || device.peer_reachable === false;
+  }
+
   function upsertFromListEntry(device: RegistryDevice): void {
     const host = device.host ?? null;
     const endpoint = device.endpoint ?? null;
-    if (device.state === DISCONNECTED_STATE) {
+    if (isGone(device)) {
       // Never owned/promoted for a gone device: `identify(..., false,
       // ...)` still decodes+upserts the devices/link rows as usual (so a
       // previously-seen device stays visible/named) but skips
@@ -475,8 +481,14 @@ export function startMbregistryWatcher(store: Store, deps: MbregistryWatcherDeps
       present.add(device.uid);
       const print = fingerprint(device);
       const state = states.get(device.uid);
-      const revivable = state === "stale" && device.state !== DISCONNECTED_STATE;
-      if (applied.get(device.uid) === print && state !== undefined && !revivable) {
+      // A gone board this console holds no row for was never seen here,
+      // or was forgotten: the registry's memory of it must not bring it back.
+      if (state === undefined && isGone(device)) {
+        continue;
+      }
+      const revivable = state === "stale" && !isGone(device);
+      const overdue = device.peer_reachable === false && state !== "stale";
+      if (applied.get(device.uid) === print && state !== undefined && !revivable && !overdue) {
         continue;
       }
       upsertFromListEntry(device);

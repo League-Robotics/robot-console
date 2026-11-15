@@ -183,6 +183,13 @@ describe("nameDisplay / roleDisplay", () => {
     expect(roleDisplay(device({ kind: "relay", role: "RADIOBRIDGE" }))).toBe("RADIOBRIDGE");
   });
 
+  it("roleDisplay says where a relay is plugged in, from its current links only", () => {
+    const relay = (links: SnapshotLink[]) => device({ kind: "relay", role: "RADIOBRIDGE", links });
+    expect(roleDisplay(relay([link({ transport: "mbregistry", state: "discovered", host: "hodr" })]))).toBe("RADIOBRIDGE · hodr");
+    expect(roleDisplay(relay([link({ transport: "mbregistry", state: "connectable", local: true })]))).toBe("RADIOBRIDGE · this computer");
+    expect(roleDisplay(relay([link({ transport: "mbregistry", state: "stale", host: "hodr" })]))).toBe("RADIOBRIDGE");
+  });
+
   it("018-010 item 3: a robot with no announced role falls back to a plain 'Role unknown'", () => {
     expect(roleDisplay(device({ kind: "robot", role: null }))).toBe("Role unknown");
   });

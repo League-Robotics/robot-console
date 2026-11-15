@@ -415,6 +415,48 @@ describe("createHarvester -- unresponsive, exactly once", () => {
     expect(row?.state_reason).toBe("no reply to 5 STATUS polls -- link presumed dead");
   });
 
+  it("a radio link survives nine unanswered polls and re-asks quickly after a miss", async () => {
+    const store = seededStore();
+    const { link, stream } = await connectedLink();
+    const harvester = createHarvester(store, { statusPollIntervalMs: 200, missedPollLimit: 3, radioPollRetryMs: 10 });
+    harvester.attach(session(link, { transport: "radio" }));
+
+    // 1 poll + 8 re-asks by ~80 ms: a usb link (limit 3) would be dead.
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(store.snapshotRows().links.find((l) => l.id === "link-1")?.state).not.toBe("unresponsive");
+    expect(stream.writes.filter((w) => w.bytes.includes("STATUS")).length).toBeGreaterThan(4);
+
+    stream.emitData("status ready=1\n");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(store.snapshotRows().links.find((l) => l.id === "link-1")?.state).not.toBe("unresponsive");
+  });
+
+  it("a silent radio link is declared dead after ten unanswered polls", async () => {
+    const store = seededStore();
+    const { link } = await connectedLink();
+    const harvester = createHarvester(store, { statusPollIntervalMs: 200, missedPollLimit: 3, radioPollRetryMs: 5 });
+    harvester.attach(session(link, { transport: "radio" }));
+
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    const row = store.snapshotRows().links.find((l) => l.id === "link-1");
+    expect(row?.state).toBe("unresponsive");
+    expect(row?.state_reason).toBe("no reply to 10 STATUS polls -- link presumed dead");
+  });
+
+  it("a garbled line still counts as a sign of life", async () => {
+    const store = seededStore();
+    const { link, stream } = await connectedLink();
+    const harvester = createHarvester(store, { statusPollIntervalMs: 10, missedPollLimit: 3 });
+    harvester.attach(session(link));
+
+    for (let i = 0; i < 40; i++) {
+      stream.emitData("tatus ready=1 \u0000\u0000\n");
+      await new Promise((resolve) => setTimeout(resolve, 3));
+    }
+
+    expect(store.snapshotRows().links.find((l) => l.id === "link-1")?.state).not.toBe("unresponsive");
+  });
+
   it("a telemetry frame refreshes answered_at, so a link that only streams telemetry still reads as Linked", async () => {
     const store = seededStore();
     const { link, stream } = await connectedLink();

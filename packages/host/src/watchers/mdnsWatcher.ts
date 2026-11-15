@@ -522,6 +522,24 @@ export function startMdnsWatcher(
     }
   }
 
+  /** An announcement that carries no IPv4 address (mDNS sends those
+   * routinely) says nothing about where the host is: for the same host
+   * and port, the ip already stored stands. */
+  function keepKnownIp(previous: unknown, address: unknown): unknown {
+    const before = previous as { host?: unknown; port?: unknown; ip?: unknown } | undefined;
+    const after = address as { host?: unknown; port?: unknown; ip?: unknown } | undefined;
+    if (
+      typeof before?.ip === "string" &&
+      typeof after?.host === "string" &&
+      after.ip === undefined &&
+      after.host === before.host &&
+      after.port === before.port
+    ) {
+      return { ...after, ip: before.ip };
+    }
+    return address;
+  }
+
   /** Upserts `linkId`'s row and, if its address actually changed since
    * the last-stored value, marks any open session on it `unresponsive`
    * (module doc comment, "Address changes without down/up"). */
@@ -533,6 +551,7 @@ export function startMdnsWatcher(
   ): void {
     const previous = storedAddress(linkId);
     const previousState = store.snapshotRows().links.find((link) => link.id === linkId)?.state;
+    address = keepKnownIp(previous, address);
     store.upsertLink({ id: linkId, transport, address, deviceId, at: now() });
     // Stakeholder bench (2026-09-13): `torture` was being advertised
     // and seen every tick, yet sat under "Not seen recently" -- its link

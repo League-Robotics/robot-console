@@ -170,6 +170,8 @@ export interface RegistryDevice {
   lock_label: string | null;
   lock_since: number | null;
   host?: string | null;
+  /** `false` while the peer registry that owns this row is unreachable. */
+  peer_reachable?: boolean;
   /** nezsim sprint 015: `true` for a board registered by a simulator
    * (`register_board`) -- it carries a free-form `device_name` and no
    * physical USB identity. Absent/false for every real board and for

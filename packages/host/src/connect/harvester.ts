@@ -90,6 +90,18 @@ export const DEFAULT_MISSED_POLL_LIMIT = 3;
  * 3 x 2 s declared tovez dead mid-reply. */
 export const WIFI_MISSED_POLL_LIMIT = 5;
 
+/** Missed-poll ceiling for a radio link (never lower than the configured
+ * one). Measured 2026-11-14 (mbtools `captures/radio/`): a robot whose
+ * channel sits under the garage Wi-Fi loses 18% of STATUS round trips at
+ * rest and over 60% while the Wi-Fi is busy, in bursts. Three misses
+ * dropped such a link every few minutes although it was alive. */
+export const RADIO_MISSED_POLL_LIMIT = 10;
+
+/** After an unanswered `STATUS` on a radio link, ask again this soon
+ * instead of waiting a whole poll interval, so the larger ceiling above
+ * still finds a dead link in about 2 + 9 x 0.5 = 6.5 s. */
+export const RADIO_POLL_RETRY_MS = 500;
+
 /** At most this often a telemetry frame refreshes `sessions.answered_at`
  * -- often enough that a link only streaming telemetry still reads as
  * Linked, rarely enough to stay off the 20 Hz write path. */
@@ -114,6 +126,8 @@ export interface HarvesterDeps {
   statusPollIntervalMs?: number;
   /** Missed-poll ceiling. Defaults to {@link DEFAULT_MISSED_POLL_LIMIT}. */
   missedPollLimit?: number;
+  /** Radio re-ask delay. Defaults to {@link RADIO_POLL_RETRY_MS}. */
+  radioPollRetryMs?: number;
   /** Per-link poll on/off switch — see `statusPollControl.ts`. Defaults
    * to one with nothing paused. */
   statusPolling?: StatusPollControl;
@@ -164,6 +178,7 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
   const now = deps.now ?? (() => Date.now());
   const statusPollIntervalMs = deps.statusPollIntervalMs ?? DEFAULT_STATUS_POLL_INTERVAL_MS;
   const missedPollLimit = deps.missedPollLimit ?? DEFAULT_MISSED_POLL_LIMIT;
+  const radioPollRetryMs = deps.radioPollRetryMs ?? RADIO_POLL_RETRY_MS;
   const statusPolling = deps.statusPolling ?? createStatusPollControl();
   const onTelemetry = deps.onTelemetry ?? (() => {});
   const onNotice = deps.onNotice ?? (() => {});
@@ -191,7 +206,13 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
   return {
     attach(session: ConnectedSession): void {
       const { linkId, link, classification } = session;
-      const pollLimit = session.transport === "wifi" ? Math.max(missedPollLimit, WIFI_MISSED_POLL_LIMIT) : missedPollLimit;
+      const overRadio = session.transport === "radio" || session.transport === "mbrelay";
+      const pollLimit = overRadio
+        ? Math.max(missedPollLimit, RADIO_MISSED_POLL_LIMIT)
+        : session.transport === "wifi"
+          ? Math.max(missedPollLimit, WIFI_MISSED_POLL_LIMIT)
+          : missedPollLimit;
+      const pollRetryMs = overRadio ? radioPollRetryMs : 0;
       let lastAliveSync = 0;
 
       let functions: RobotFunction[] = [];
@@ -229,9 +250,24 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
       // comment just above.
       let failed = harvesterStopped;
       let pollTimer: ReturnType<typeof setInterval> | undefined;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
       const telemetryDecoder = new TelemetryDecoder();
 
+      function clearRetry(): void {
+        if (retryTimer !== undefined) {
+          clearTimeout(retryTimer);
+          retryTimer = undefined;
+        }
+      }
+
+      function markAlive(): void {
+        pollAwaitingStatus = false;
+        pollMisses = 0;
+        clearRetry();
+      }
+
       function stopPolling(): void {
+        clearRetry();
         if (pollTimer !== undefined) {
           clearInterval(pollTimer);
           pollTimer = undefined;
@@ -300,8 +336,7 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
         // unanswered before the switch must not be held against the link
         // when polling resumes.
         if (statusPolling.isPaused(linkId)) {
-          pollAwaitingStatus = false;
-          pollMisses = 0;
+          markAlive();
           return;
         }
         // 018-009: never send our own STATUS poll while a foreign
@@ -319,6 +354,10 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
           return;
         }
         if (pollAwaitingStatus) {
+          // The retry timer is already re-asking and counting.
+          if (retryTimer !== undefined) {
+            return;
+          }
           pollMisses += 1;
           if (pollMisses >= pollLimit) {
             fail(`no reply to ${pollLimit} STATUS polls -- link presumed dead`);
@@ -333,6 +372,14 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
           // dead -- the missed-poll ceiling (or `onClose`) is what
           // decides that; see this function's own "exactly one error
           // path" doc comment.
+        }
+        if (pollRetryMs > 0 && pollAwaitingStatus) {
+          clearRetry();
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            pollStatus();
+          }, pollRetryMs);
+          retryTimer.unref?.();
         }
       }
 
@@ -408,6 +455,14 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
         fail(reason ? reason.message : "link closed");
       });
 
+      // A line the decoder cannot route (garbled, over-length) still
+      // proves the far end is transmitting.
+      link.onInboundLine(() => {
+        if (!failed) {
+          markAlive();
+        }
+      });
+
       link.onLine((decoded: DecodedLine) => {
         if (failed) {
           return;
@@ -416,8 +471,7 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
         // reply. Stakeholder bench (2026-09-14): tovez, part-way through a
         // FUNCS reply over Wi-Fi, was declared dead because its STATUS
         // replies were queued behind the other lines.
-        pollAwaitingStatus = false;
-        pollMisses = 0;
+        markAlive();
         if (decoded.verb === "thdr" || decoded.verb === "t") {
           // Never `syncSession` per frame (the module doc comment's "no
           // `emitDevices` on the 20 Hz path"), but refresh `answeredAt` at

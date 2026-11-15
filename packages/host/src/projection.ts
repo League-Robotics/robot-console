@@ -345,6 +345,7 @@ function buildLink(link: ProjectionLinkRow, ctx: LinkContext): SnapshotLink {
     lastSeen: link.lastSeen,
     nextRetryAt: link.nextRetryAt,
     ...(isLocalLink(link) ? { local: true } : {}),
+    ...hostField(link),
     capabilities: {
       open: !hasSession && !isConnecting && (!requiresOwned(link.transport) || (device?.owned ?? false)),
       close: hasSession || isConnecting,
@@ -508,6 +509,16 @@ function buildLabel(link: ProjectionLinkRow): string {
 
 function isLocalLink(link: ProjectionLinkRow): boolean {
   return link.transport === "usb" || (link.transport === "mbregistry" && addressField(link.address, "host") == null);
+}
+
+function peerHost(link: ProjectionLinkRow): string | undefined {
+  const host = link.transport === "mbregistry" ? addressField(link.address, "host") : undefined;
+  return typeof host === "string" && host.length > 0 ? host : undefined;
+}
+
+function hostField(link: ProjectionLinkRow): { host?: string } {
+  const host = peerHost(link);
+  return host === undefined ? {} : { host };
 }
 
 function hostPort(address: unknown): string {

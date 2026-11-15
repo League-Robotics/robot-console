@@ -397,6 +397,8 @@ export interface SnapshotLink {
   /** The board is plugged into this machine: a `usb` link, or an
    * `mbregistry` link this host's own registry owns (no peer `host`). */
   local?: boolean;
+  /** The peer host an `mbregistry` link's board is plugged into. */
+  host?: string;
   /** Present only for a `radio`/`mbrelay` link -- which relay it rides
    * on and the `(channel, group)` in use, so a client never has to parse
    * {@link id} to find that out. */

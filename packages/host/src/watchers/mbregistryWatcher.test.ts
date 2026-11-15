@@ -444,10 +444,11 @@ describe("startMbregistryWatcher", () => {
   describe("bench fix 010: disconnected (\"gone\") list entries", () => {
     it("a disconnected list entry never promotes to connectable and never sets owned", async () => {
       const store = freshStore();
+      store.upsertLink({ id: "mbregistry-usb:vevov", transport: "mbregistry", address: { uid: "usb:vevov", host: null, endpoint: null }, deviceId: null, at: 1 });
       const { client } = fakeClient([vevovDevice({ state: "disconnected" })]);
       const handle = startWatcher(store, client);
 
-      await waitFor(() => store.snapshotRows().links.some((l) => l.id === "mbregistry-usb:vevov"));
+      await waitFor(() => store.snapshotRows().links.find((l) => l.id === "mbregistry-usb:vevov")?.state === "stale");
 
       const link = store.snapshotRows().links.find((l) => l.id === "mbregistry-usb:vevov");
       expect(link?.state).toBe("stale");
@@ -456,6 +457,33 @@ describe("startMbregistryWatcher", () => {
       expect(Number(device?.owned)).toBe(0);
 
       handle.stop();
+    });
+
+    it("a disconnected list entry this console holds no row for creates nothing, so a forgotten device stays forgotten", async () => {
+      const store = freshStore();
+      const { client } = fakeClient([vevovDevice({ state: "disconnected" })]);
+      const handle = startWatcher(store, client);
+
+      await waitFor(() => store.snapshotRows().tasks.length > 0);
+
+      expect(store.snapshotRows().links).toEqual([]);
+      expect(store.snapshotRows().devices).toEqual([]);
+
+      handle.stop();
+    });
+
+    it("marks a peer link stale while its owning registry is unreachable", async () => {
+      const store = freshStore();
+      const { client } = fakeClient([vevovDevice({ uid: "usb:loki-vevov", host: "loki" })]);
+      const handle = startWatcher(store, client);
+      await waitFor(() => store.snapshotRows().links.find((l) => l.id === "mbregistry-usb:loki-vevov")?.state === "discovered");
+
+      const second = fakeClient([vevovDevice({ uid: "usb:loki-vevov", host: "loki", peer_reachable: false })]);
+      const handle2 = startWatcher(store, second.client);
+      await waitFor(() => store.snapshotRows().links.find((l) => l.id === "mbregistry-usb:loki-vevov")?.state === "stale");
+
+      handle.stop();
+      handle2.stop();
     });
 
     it("marks an already-connectable link stale once a later list() reports it disconnected", async () => {
@@ -481,6 +509,7 @@ describe("startMbregistryWatcher", () => {
 
     it("a device replugged after being disconnected becomes connectable again via a later identity event", async () => {
       const store = freshStore();
+      store.upsertLink({ id: "mbregistry-usb:vevov", transport: "mbregistry", address: { uid: "usb:vevov", host: null, endpoint: null }, deviceId: null, at: 1 });
       const { client, emit } = fakeClient([vevovDevice({ state: "disconnected" })]);
       const handle = startWatcher(store, client);
 
@@ -629,6 +658,7 @@ describe("startMbregistryWatcher", () => {
 
     it("revives a stale peer link to discovered once list() reports it present again", async () => {
       const store = freshStore();
+      store.upsertLink({ id: "mbregistry-usb:loki-vevov", transport: "mbregistry", address: { uid: "usb:loki-vevov", host: "loki", endpoint: null }, deviceId: null, at: 1 });
       const devices = [vevovDevice({ uid: "usb:loki-vevov", host: "loki", state: "disconnected" })];
       const { client } = fakeClient(devices);
       const handle = startWatcher(store, client, { pollIntervalMs: POLL_MS });

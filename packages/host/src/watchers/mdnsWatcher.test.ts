@@ -275,6 +275,30 @@ describe("startMdnsWatcher", () => {
     },
   );
 
+  it("an announcement without an IPv4 address keeps the stored one and leaves an open session alone", () => {
+    const store = freshStore();
+    const backend = fakeBackend();
+    const handle = start(store, backend);
+    try {
+      backend.robotlinkTcp.emitUp(wifiService("ccccc", "ccccc.local", 7654, ["10.55.29.48"]));
+      const linkId = "wifi-ccccc";
+      const address = JSON.stringify({ host: "ccccc.local", port: 7654, ip: "10.55.29.48" });
+      expect(store.snapshotRows().links.find((l) => l.id === linkId)?.address).toBe(address);
+      store.openSession(linkId, Date.now());
+      const stateBefore = store.snapshotRows().links.find((l) => l.id === linkId)?.state;
+
+      backend.robotlinkUdp.emitUp(wifiService("ccccc", "ccccc.local", 7654));
+
+      const row = store.snapshotRows().links.find((l) => l.id === linkId);
+      expect(row?.address).toBe(address);
+      expect(row?.state).toBe(stateBefore);
+      expect(row?.state_reason).not.toBe("address changed");
+    } finally {
+      handle.stop();
+      store.close();
+    }
+  });
+
   it(
     "a SRV host change with no down/up event updates the link's address and marks an open session unresponsive",
     () => {

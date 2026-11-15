@@ -107,7 +107,8 @@ export function roleDisplay(device: SnapshotDevice): string {
     return parts.length > 0 ? parts.join(" · ") : "Role unknown";
   }
   if (device.role !== null) {
-    return device.role;
+    const where = relayHostText(device);
+    return where === null ? device.role : `${device.role} · ${where}`;
   }
   if (device.links.some((link) => link.transport === "mbrelay")) {
     return "mbrelay host";
@@ -116,6 +117,16 @@ export function roleDisplay(device: SnapshotDevice): string {
     return "mbserial host";
   }
   return "Role unknown";
+}
+
+/** Where a relay is plugged in right now: "this computer", a peer
+ * host's name, or `null` when no current link says. */
+export function relayHostText(device: SnapshotDevice): string | null {
+  const current = device.links.filter((link) => link.state !== "stale");
+  if (current.some((link) => link.local === true)) {
+    return "this computer";
+  }
+  return current.find((link) => link.host !== undefined)?.host ?? null;
 }
 
 /** Whether `device.program` marks it as a calibration build --

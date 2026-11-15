@@ -507,7 +507,7 @@ function DeviceCard({
   const linked = device.links.some((link) => isLinkAnswering(link));
   const isRelay = device.kind === "relay";
   const status = deviceStatus(device);
-  const isCalibration = isCalibrationProgram(device.program);
+  const isCalibration = !isRelay && isCalibrationProgram(device.program);
   // Ticket 018-015: "Make the flash button pop up when the device is
   // on USB ... the flash button shows below the open arrow; arrow in
   // the upper corner, flash button lower right." Gated on the device's

@@ -829,6 +829,28 @@ describe("createRelayBridger().bridge() -- raw channel/group link row", () => {
     store.close();
   }, 10_000);
 
+  it("reports the robot and its channel through onRobotSeen only when a candidate answers", async () => {
+    const seen: Array<[string, number]> = [];
+    for (const answers of [true, false]) {
+      const store = freshStore();
+      const relayLinkId = "usb-RELAY-SERIAL";
+      seedRelay(store, relayLinkId, null);
+      const state = new RelayPlaneState();
+      const createSerialStream = (): RelayPlaneByteStream => new RelayPlaneByteStream(state, answers);
+      const bridger = createRelayBridger(
+        store,
+        { createSerialStream, scheduler: realScheduler, now: () => NOW, onRobotSeen: (name, channel) => seen.push([name, channel]) },
+        FAST_OPTIONS,
+      );
+      const link: LinkRow = { id: rawId, transport: "radio", address: { relayLinkId, channel: 76, group: 30 } };
+      store.upsertLink({ id: link.id, transport: "radio", address: link.address, at: 1 });
+      await bridger.bridge(toBridgeRequest(link), new AbortController().signal).catch(() => {});
+      store.close();
+      expect(seen).toHaveLength(1);
+    }
+    expect(seen[0]?.[1]).toBe(76);
+  }, 10_000);
+
   it("fails the link when nothing answers", async () => {
     const store = freshStore();
     const relayLinkId = "usb-RELAY-SERIAL";

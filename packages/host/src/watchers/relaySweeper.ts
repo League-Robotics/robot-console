@@ -381,6 +381,8 @@ export interface RelaySweeperDeps {
    * caller could omit: `runtime.ts` constructs exactly one instance and
    * shares it with (ticket 004's) bridger. */
   revocation: RelayLeaseRevocation;
+  /** Called with a robot's name and radio channel when a probe is answered. */
+  onRobotSeen?: (name: string, channel: number) => void;
 }
 
 export interface RelaySweeperOptions {
@@ -585,6 +587,7 @@ export function createRelaySweepPassRunner(
     });
     if (ok) {
       store.setLinkState({ id: linkId, state: "connectable", at, failCount: 0 });
+      deps.onRobotSeen?.(candidate.name, channel);
       return;
     }
     const current = store.snapshotRows().links.find((l) => l.id === linkId);

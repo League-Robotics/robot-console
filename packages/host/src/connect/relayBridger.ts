@@ -257,6 +257,8 @@ export interface RelayBridgerDeps {
    * fails exactly as before this ticket. `runtime.ts` always wires the
    * same instance handed to `watchers/relaySweeper.ts`. */
   revocation?: RelayLeaseRevocation;
+  /** Called with a robot's name and radio channel once its session is up. */
+  onRobotSeen?: (name: string, channel: number) => void;
 }
 
 export interface RelayBridgerOptions {
@@ -905,6 +907,7 @@ export function createRelayBridger(store: Store, deps: RelayBridgerDeps = {}, op
       classification,
     };
     harvester.attach(session);
+    deps.onRobotSeen?.(name, candidate.channel);
     return session;
   }
 

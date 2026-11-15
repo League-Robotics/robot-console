@@ -1,13 +1,13 @@
 ---
 id: '010'
 title: Report robots seen and verify the address after a flash
-status: open
+status: done
 use-cases:
 - SUC-004
 depends-on:
 - '001'
 - '005'
-- '008'
+- 008
 github-issue: ''
 issue: select-a-free-channel-and-set-it-on-the-robot.md
 completes_issue: false
@@ -32,12 +32,12 @@ completes_issue: false
 
 ## Acceptance Criteria
 
-- [ ] A sweeper success and a connected radio session each cause one `map_seen`, repeated sightings
+- [x] A sweeper success and a connected radio session each cause one `map_seen`, repeated sightings
       inside 60 s cause none, an unavailable map causes no error.
-- [ ] After a flash with matching stored channel: no `radio-mismatch`. With a different stored
+- [x] After a flash with matching stored channel: no `radio-mismatch`. With a different stored
       channel: one, with expected and actual. With no reserved row: none.
-- [ ] A flash that leaves `unsupported` firmware on a reserved robot reports reason `old-firmware`.
-- [ ] `radio-verify` returns the same result on demand.
+- [x] A flash that leaves `unsupported` firmware on a reserved robot reports reason `old-firmware`.
+- [x] `radio-verify` returns the same result on demand.
 
 ## Testing
 

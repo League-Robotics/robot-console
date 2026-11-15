@@ -76,3 +76,24 @@ export interface FreeChannel {
   newest: number | null;
   occupant: string | null;
 }
+
+export type MismatchReason = "old-firmware" | "not-stored" | "channel-differs";
+
+export interface RadioInUse {
+  channel: number;
+  group: number;
+  source: "program" | "stored" | "name";
+}
+
+export interface RadioMismatch {
+  deviceId: number;
+  name: string;
+  expected: number;
+  group: number | null;
+  actual: number | null;
+  reason: MismatchReason;
+  inUse: RadioInUse | null;
+  programOverride: boolean;
+}
+
+export type RadioVerifyStatus = "ok" | "mismatch" | "no-reservation" | "not-connected" | "unreadable";

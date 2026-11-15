@@ -43,6 +43,7 @@ import type { MbflashOutcome } from "./connect/mbflashClient.js";
 import type { DaplinkDevice } from "./devices.js";
 import type { MbregistryClient, RegistryDevice } from "./mbregistry/client.js";
 import type { LocalFlashTarget, RemoteFlashTarget } from "./mbregistry/remoteFlash.js";
+import { createFakeRobotRadio, type FakeRobotRadioOptions } from "./radio/testing/fakeRobotRadio.js";
 import type { AssignResult, FreeChannel, RadioMap, SurveyState } from "./radio/radioWire.js";
 
 // ---------------------------------------------------------------------
@@ -2641,5 +2642,115 @@ describe("server.ts: radio survey and channel map", () => {
       await flush();
       expect(ws.sent.find((m) => m.type === "radio-free")).toMatchObject({ available: false, channels: [] });
     });
+  });
+});
+
+describe("server.ts: radio verification after a flash and on request", () => {
+  const reservedMap = (channel: number | null): RadioMap => ({
+    available: true,
+    networkMac: null,
+    scores: [],
+    robots:
+      channel === null
+        ? []
+        : [{ name: deviceIdToName(7), channel, kind: "reserved", conflict: false, mismatch: false, lossPct: null }],
+  });
+
+  function hubFor(map: RadioMap) {
+    return {
+      start: vi.fn(),
+      stop: vi.fn(),
+      get: () => map,
+      refresh: vi.fn(async () => {}),
+      refreshScores: vi.fn(async () => {}),
+      onChange: () => () => {},
+    };
+  }
+
+  async function flashRobot(map: RadioMap, robot: FakeRobotRadioOptions) {
+    const fake = createFakeRobotRadio(robot);
+    const device = fakeRegistryDevice({ uid: "uid-v", host: null, endpoint: null });
+    const mbregistryClient = fakeMbregistryClient(device, 7440);
+    let h!: Harness;
+    const flashViaMbregistryMock = vi.fn(async () => {
+      h.runtime.sessionsByLink.set("mbregistry-uid-v", { ...fake.session, linkId: "mbregistry-uid-v", deviceId: 7 } as ConnectedSession);
+      return { status: "ok", method: "mbregistry" } as FlashOutcome;
+    });
+    h = await harness({
+      mbregistryClient,
+      mapHub: hubFor(map),
+      flashViaMbregistry: flashViaMbregistryMock as unknown as StartServerOptions["flashViaMbregistry"],
+    });
+    h.store.upsertDevice({ id: 7, name: deviceIdToName(7), kind: "robot", at: 1 });
+    h.store.upsertLink({ id: "mbregistry-uid-v", transport: "mbregistry", address: { endpoint: null, uid: "uid-v" }, deviceId: 7, at: 1 });
+    await flush();
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    await flush();
+    ws.sent.length = 0;
+    await driveLocalHexFlash(ws, "mbregistry-uid-v");
+    for (let i = 0; i < 5; i += 1) await flush();
+    if (robot.mode === "silent") await new Promise((resolve) => setTimeout(resolve, 1700));
+    return { ws, h, fake };
+  }
+
+  const send = (ws: ReturnType<typeof fakeWebSocket>, message: unknown): void => {
+    ws.emit("message", Buffer.from(JSON.stringify(message)), false);
+  };
+  const notices = (ws: ReturnType<typeof fakeWebSocket>): string[] =>
+    ws.sent.filter((m) => m.type === "notice").map((m) => (m as { text: string }).text);
+  const mismatches = (ws: ReturnType<typeof fakeWebSocket>) => ws.sent.filter((m) => m.type === "radio-mismatch");
+
+  it("is silent after a flash that leaves the reserved channel stored", async () => {
+    const { ws } = await flashRobot(reservedMap(40), { stored: { ch: 40, grp: 30 } });
+    expect(ws.sent.some((m) => m.type === "flash-result" && m.status === "ok")).toBe(true);
+    expect(mismatches(ws)).toEqual([]);
+  });
+
+  it("broadcasts radio-mismatch with expected and actual after a flash that left another channel", async () => {
+    const { ws } = await flashRobot(reservedMap(40), { stored: { ch: 22, grp: 30 }, src: "stored" });
+    expect(mismatches(ws)).toMatchObject([
+      { deviceId: 7, expected: 40, actual: 22, reason: "channel-differs", programOverride: false },
+    ]);
+  });
+
+  it("is silent after a flash of a robot with no reserved row", async () => {
+    const { ws } = await flashRobot(reservedMap(null), { stored: { ch: 22, grp: 30 } });
+    expect(mismatches(ws)).toEqual([]);
+  });
+
+  it("reports old-firmware for a reserved robot whose firmware cannot store a channel", async () => {
+    const { ws } = await flashRobot(reservedMap(40), { mode: "silent" });
+    expect(mismatches(ws)).toMatchObject([{ expected: 40, actual: null, reason: "old-firmware" }]);
+  });
+
+  it("radio-verify answers the asker with the status and broadcasts a mismatch", async () => {
+    const { ws, h, fake } = await flashRobot(reservedMap(40), { stored: { ch: 40, grp: 30 } });
+    ws.sent.length = 0;
+    send(ws, { type: "radio-verify", deviceId: 7 });
+    await flush();
+    expect(ws.sent.find((m) => m.type === "radio-verify-result")).toMatchObject({ deviceId: 7, status: "ok" });
+    expect(mismatches(ws)).toEqual([]);
+
+    const other = createFakeRobotRadio({ stored: { ch: 3, grp: 30 } });
+    h.runtime.sessionsByLink.set("mbregistry-uid-v", { ...other.session, linkId: "mbregistry-uid-v", deviceId: 7 } as ConnectedSession);
+    void fake;
+    ws.sent.length = 0;
+    send(ws, { type: "radio-verify", deviceId: 7 });
+    await flush();
+    expect(ws.sent.find((m) => m.type === "radio-verify-result")).toMatchObject({ status: "mismatch" });
+    expect(mismatches(ws)).toMatchObject([{ expected: 40, actual: 3 }]);
+  });
+
+  it("radio-verify for an unknown device gives a notice, and for a disconnected robot not-connected", async () => {
+    const h = await harness({ mapHub: hubFor(reservedMap(40)) });
+    h.store.upsertDevice({ id: 7, name: deviceIdToName(7), kind: "robot", at: 1 });
+    const ws = fakeWebSocket();
+    h.wss.triggerConnection(ws);
+    send(ws, { type: "radio-verify", deviceId: 99 });
+    send(ws, { type: "radio-verify", deviceId: 7 });
+    await flush();
+    expect(notices(ws)).toHaveLength(1);
+    expect(ws.sent.find((m) => m.type === "radio-verify-result")).toMatchObject({ deviceId: 7, status: "not-connected" });
   });
 });

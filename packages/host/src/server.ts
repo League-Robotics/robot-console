@@ -121,9 +121,10 @@ import {
   flashViaMbregistry as defaultFlashViaMbregistry,
 } from "./mbregistry/remoteFlash.js";
 import { parseHostPort, type MbregistryClient } from "./mbregistry/client.js";
-import type { FreeChannel } from "./radio/radioWire.js";
+import type { FreeChannel, RadioVerifyStatus } from "./radio/radioWire.js";
 import { assignRadio, freeChannels, radioGroupForName } from "./radio/assign.js";
 import { isMapUnavailable } from "./mbregistry/channelMap.js";
+import { reservedChannel, verifyRadio } from "./radio/verify.js";
 import { createMapHub, type MapHub } from "./radio/mapHub.js";
 import { createHostSurvey, surveyRelayProblem } from "./radio/surveyHost.js";
 import type { Survey } from "./radio/survey.js";
@@ -1009,6 +1010,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   // -----------------------------------------------------------------
 
   const inFlightFlashes = new Set<Promise<FlashResultLike>>();
+  const inFlightVerifications = new Set<Promise<void>>();
 
   function setFlashPhase(linkId: string, source: FirmwareSourceRef, phase: FlashPhase, identity: FlashIdentity = UI_FLASH_IDENTITY): void {
     flashStateByLink.set(linkId, {
@@ -1263,6 +1265,17 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     const task = runFlashTask(linkId, source, identity);
     inFlightFlashes.add(task);
     void task.finally(() => inFlightFlashes.delete(task));
+    const deviceId = store.projectionRows().links.find((link) => link.id === linkId)?.deviceId ?? null;
+    const previous = deviceId === null ? undefined : sessionForDevice(deviceId);
+    const verification = task.then(async (outcome) => {
+      if (outcome.status === "ok" && deviceId !== null) {
+        await verifyAfterFlash(deviceId, previous);
+      }
+    });
+    inFlightVerifications.add(verification);
+    void verification
+      .catch(() => {})
+      .finally(() => inFlightVerifications.delete(verification));
     return task;
   }
 
@@ -1423,7 +1436,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     return undefined;
   }
 
-  async function reopenedSession(deviceId: number, previous: ConnectedSession): Promise<ConnectedSession | undefined> {
+  async function reopenedSession(deviceId: number, previous: ConnectedSession | undefined): Promise<ConnectedSession | undefined> {
     const deadline = Date.now() + RADIO_REOPEN_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const found = sessionForDevice(deviceId);
@@ -1477,6 +1490,52 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       sendNotice(undefined, "warn", `radio save failed: ${errorMessage(error)}`);
     } finally {
       savingDevices.delete(deviceId);
+    }
+  });
+
+  async function checkRadio(deviceId: number, session: ConnectedSession | undefined): Promise<RadioVerifyStatus> {
+    const name = session?.simulatedName ?? deviceNameOf(deviceId);
+    if (name === undefined || mapHub === undefined) {
+      return "no-reservation";
+    }
+    await mapHub.refresh().catch(() => {});
+    const outcome = await verifyRadio({ deviceId, name, session, map: mapHub.get() });
+    if (outcome.mismatch !== undefined) {
+      broadcast({ type: "radio-mismatch", ...outcome.mismatch, seq: nextSeq() });
+    }
+    return outcome.status;
+  }
+
+  async function verifyAfterFlash(deviceId: number, previous: ConnectedSession | undefined): Promise<void> {
+    const name = deviceNameOf(deviceId);
+    if (name === undefined || mapHub === undefined) {
+      return;
+    }
+    await mapHub.refresh().catch(() => {});
+    if (reservedChannel(mapHub.get(), name) === null) {
+      return;
+    }
+    await checkRadio(deviceId, await reopenedSession(deviceId, previous));
+  }
+
+  handlers.set("radio-verify", async (ws, message) => {
+    if (message.type !== "radio-verify") {
+      return;
+    }
+    const { deviceId } = message;
+    if (deviceNameOf(deviceId) === undefined) {
+      sendNotice(undefined, "warn", `radio verify: device ${deviceId} is unknown`);
+      return;
+    }
+    let status: RadioVerifyStatus;
+    try {
+      status = await checkRadio(deviceId, sessionForDevice(deviceId));
+    } catch (error) {
+      sendNotice(undefined, "warn", `radio verify failed: ${errorMessage(error)}`);
+      return;
+    }
+    if (ws.readyState === WS_OPEN) {
+      ws.send(JSON.stringify({ type: "radio-verify-result", deviceId, status, seq: nextSeq() } satisfies ServerMessage));
     }
   });
 
@@ -1837,7 +1896,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       // itself, before it ever touches `clients.size`, so nothing
       // downstream actually depends on its callback firing.
       wss.close(() => {});
-      await Promise.allSettled([...inFlightFlashes]);
+      await Promise.allSettled([...inFlightFlashes, ...inFlightVerifications]);
       for (const client of clients) {
         client.terminate();
       }

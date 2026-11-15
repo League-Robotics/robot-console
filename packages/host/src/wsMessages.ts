@@ -95,7 +95,15 @@
 
 import { isHardwareRadioPair } from "@robot-console/protocol";
 import type { WireField } from "@robot-console/protocol";
-import type { AssignResult, AssignStep, FreeChannel, RadioMap, SurveyState } from "./radio/radioWire.js";
+import type {
+  AssignResult,
+  AssignStep,
+  FreeChannel,
+  RadioMap,
+  RadioMismatch,
+  RadioVerifyStatus,
+  SurveyState,
+} from "./radio/radioWire.js";
 
 /** Which firmware a flash operation targets, when the source is a
  * configured release build. `"relay"` is the radio-relay board's
@@ -828,6 +836,34 @@ export type RadioSaveStateMessage =
   | { type: "radio-save-state"; deviceId: number; state: "running"; step: AssignStep; seq: number }
   | { type: "radio-save-state"; deviceId: number; state: "result"; result: AssignResult; seq: number };
 
+/** Client -> server: compare the robot's stored radio channel with the
+ * channel the registry reserved for it. Answered to this client alone with a
+ * {@link RadioVerifyResultMessage}; a mismatch is also broadcast as a
+ * {@link RadioMismatchMessage}. */
+export interface RadioVerifyMessage {
+  type: "radio-verify";
+  deviceId: number;
+}
+
+/** Server -> client (broadcast): a robot's stored channel differs from its
+ * reserved one, after a flash or on `radio-verify`. `actual` is null when
+ * nothing is stored or the firmware cannot store a channel. `programOverride`
+ * means the running program sets its own channel, so rewriting the stored
+ * value would not change what the robot uses. Writing it again is a
+ * `radio-save` with `expected` and `group`. */
+export interface RadioMismatchMessage extends RadioMismatch {
+  type: "radio-mismatch";
+  seq: number;
+}
+
+/** Server -> client: the outcome of a `radio-verify`, to the requester. */
+export interface RadioVerifyResultMessage {
+  type: "radio-verify-result";
+  deviceId: number;
+  status: RadioVerifyStatus;
+  seq: number;
+}
+
 /** Server -> client: free channels, best first, with the registry's loss
  * scores, and the device's name-derived group (null when its name has none).
  * `available: false` means the registry has no channel map. */
@@ -872,6 +908,7 @@ export type ClientMessage =
   | RadioMapGetMessage
   | RadioSaveMessage
   | RadioFreeChannelsMessage
+  | RadioVerifyMessage
   | GetWifiCredentialsMessage
   | SetWifiCredentialsMessage
   | ProvisionWifiMessage;
@@ -939,7 +976,9 @@ export type ServerMessage =
   | SurveyStateMessage
   | RadioMapMessage
   | RadioSaveStateMessage
-  | RadioFreeMessage;
+  | RadioFreeMessage
+  | RadioMismatchMessage
+  | RadioVerifyResultMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -1057,6 +1096,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return Number.isInteger(value.deviceId)
         ? { type: "radio-free-channels", deviceId: value.deviceId as number }
         : undefined;
+    case "radio-verify":
+      return Number.isInteger(value.deviceId) ? { type: "radio-verify", deviceId: value.deviceId as number } : undefined;
     case "get-wifi-credentials":
       return value.reveal === true ? { type: "get-wifi-credentials", reveal: true } : { type: "get-wifi-credentials" };
     case "set-wifi-credentials":

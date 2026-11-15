@@ -345,6 +345,7 @@ function buildLink(link: ProjectionLinkRow, ctx: LinkContext): SnapshotLink {
     lastSeen: link.lastSeen,
     nextRetryAt: link.nextRetryAt,
     ...(isLocalLink(link) ? { local: true } : {}),
+    ...(link.userClosed ? { userClosed: true as const } : {}),
     ...hostField(link),
     capabilities: {
       open: !hasSession && !isConnecting && (!requiresOwned(link.transport) || (device?.owned ?? false)),

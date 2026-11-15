@@ -105,6 +105,15 @@ import type {
   WifiProvisionResultMessage,
 } from "@robot-console/host/src/wsMessages.js";
 import type { WireField } from "@robot-console/protocol";
+import type { RadioMap, SurveyState } from "@robot-console/host/src/radio/radioWire.js";
+
+/** The latest notice the host sent with no `linkId`; `id` counts them so a
+ * page can tell one that arrived after it mounted. */
+export interface HostNotice {
+  id: number;
+  text: string;
+  level: "info" | "warn" | "error";
+}
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
 
@@ -438,6 +447,9 @@ interface Store {
    * once, the first time a snapshot arrives, never rescanned after. */
   pendingRadioMigrations: PendingRadioMigration[];
   radioMigrationScanned: boolean;
+  radioMap: RadioMap | undefined;
+  surveyState: SurveyState | undefined;
+  hostNotice: HostNotice | undefined;
   listeners: Set<() => void>;
   subscribe: (cb: () => void) => () => void;
   actions: WsActions;
@@ -767,6 +779,9 @@ function createStore(): Store {
     telemetryByLink: new Map(),
     pendingRadioMigrations: [],
     radioMigrationScanned: false,
+    radioMap: undefined,
+    surveyState: undefined,
+    hostNotice: undefined,
     listeners,
     subscribe: (cb: () => void) => {
       listeners.add(cb);
@@ -814,9 +829,22 @@ function dispatch(store: Store, message: ServerMessage): void {
       notify(store);
       break;
     case "notice":
-      if (appendNotice(store, message)) {
+      if (message.linkId === undefined) {
+        store.hostNotice = { id: (store.hostNotice?.id ?? 0) + 1, text: message.text, level: message.level };
+        notify(store);
+      } else if (appendNotice(store, message)) {
         notify(store);
       }
+      break;
+    case "radio-map": {
+      const { type: _type, seq: _seq, ...map } = message;
+      store.radioMap = map;
+      notify(store);
+      break;
+    }
+    case "survey-state":
+      store.surveyState = message.state;
+      notify(store);
       break;
     case "line":
       appendLine(store, message);
@@ -1307,6 +1335,24 @@ export function useTelemetry(linkId: string): TelemetryHandle {
 export function useRadioMigrationOffers(): PendingRadioMigration[] {
   const store = useStore();
   return useSyncExternalStore(store.subscribe, () => store.pendingRadioMigrations);
+}
+
+/** The fleet channel map, or `undefined` until the host has sent one. */
+export function useRadioMap(): RadioMap | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.radioMap);
+}
+
+/** The radio survey's state, or `undefined` while the host has none. */
+export function useSurveyState(): SurveyState | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.surveyState);
+}
+
+/** The latest notice the host sent that is not scoped to a link. */
+export function useHostNotice(): HostNotice | undefined {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => store.hostNotice);
 }
 
 /** The imperative surface: send a client message, and subscribe to the

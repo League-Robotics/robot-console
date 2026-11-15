@@ -398,6 +398,8 @@ export interface SnapshotLink {
   /** The board is plugged into this machine: a `usb` link, or an
    * `mbregistry` link this host's own registry owns (no peer `host`). */
   local?: boolean;
+  /** The user closed this link and it has not been reopened. */
+  userClosed?: true;
   /** The peer host an `mbregistry` link's board is plugged into. */
   host?: string;
   /** Present only for a `radio`/`mbrelay` link -- which relay it rides

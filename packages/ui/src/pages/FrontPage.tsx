@@ -400,7 +400,16 @@ export function DevicesList({
             </section>
           )}
           {bridges.length > 0 && (
-            <CollapsibleGroup id="bridges" title="Radio bridges" count={bridges.length}>
+            <CollapsibleGroup
+              id="bridges"
+              title="Radio bridges"
+              count={bridges.length}
+              headerAction={
+                <Link to="/radio-survey" className="lg-btn lg-btn--sm devices-group-action" data-testid="radio-survey-link">
+                  Radio Survey
+                </Link>
+              }
+            >
               <ul className="devices-list lg-cards">{bridges.map(renderCard)}</ul>
             </CollapsibleGroup>
           )}

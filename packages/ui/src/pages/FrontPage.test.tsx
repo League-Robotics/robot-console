@@ -354,6 +354,17 @@ describe("multi-link device (host already groups links under one device)", () =>
     expect(el.querySelector('[data-testid="devices-group-bridges"] [data-testid="device-card-7"]')).not.toBeNull();
   });
 
+  it("the radio bridges header links to the radio survey page, outside the toggle", () => {
+    const relay = device(7, { name: "vitut", kind: "relay", role: "RADIOBRIDGE", links: [link("usb-vitut", { state: "connectable", transport: "usb" })] });
+    const el = mount(withRouter(<DevicesList status="open" devices={[relay]} unassigned={[]} />));
+    const anchor = el.querySelector<HTMLAnchorElement>('[data-testid="radio-survey-link"]')!;
+    expect(anchor.getAttribute("href")).toBe("/radio-survey");
+    expect(anchor.closest('[data-testid="devices-group-toggle-bridges"]')).toBeNull();
+    expect(anchor.closest('[data-testid="devices-group-bridges"]')).not.toBeNull();
+    act(() => anchor.click());
+    expect(el.querySelector('[data-testid="location"]')!.textContent).toContain("/radio-survey");
+  });
+
   it("stakeholder 2026-09-14: the card's own arrow, into the usable (primary) link, is the only way in -- no link row carries an arrow or a Connect button", () => {
     const el = mount(withRouter(<DevicesList status="open" devices={[multiLinkDevice()]} unassigned={[]} sendable={true} />));
 

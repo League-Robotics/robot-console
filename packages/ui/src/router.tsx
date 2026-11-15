@@ -23,11 +23,13 @@
 import { Route, Routes } from "react-router";
 import { FrontPage } from "./pages/FrontPage";
 import { DevicePage } from "./pages/DevicePage";
+import { RadioSurveyPage } from "./pages/RadioSurveyPage";
 
 export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<FrontPage />} />
+      <Route path="/radio-survey" element={<RadioSurveyPage />} />
       <Route path="/d/:linkId" element={<DevicePage />} />
     </Routes>
   );

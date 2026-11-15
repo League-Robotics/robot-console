@@ -140,7 +140,10 @@ import {
   type RelayBridgerDeps,
   type RelayBridgerOptions,
 } from "./connect/relayBridger.js";
-import { createRelayLeaseRevocation as defaultCreateRelayLeaseRevocation } from "./connect/relayLeaseRevocation.js";
+import {
+  createRelayLeaseRevocation as defaultCreateRelayLeaseRevocation,
+  type RelayLeaseRevocation,
+} from "./connect/relayLeaseRevocation.js";
 import { createStatusPollControl, type StatusPollControl } from "./connect/statusPollControl.js";
 import {
   startRelaySweeper as defaultStartRelaySweeper,
@@ -177,6 +180,7 @@ export interface Runtime {
   /** The per-link `STATUS` poll switch the harvester consults —
    * `server.ts` flips it on `set-status-polling`. */
   readonly statusPolling: StatusPollControl;
+  readonly relayLeaseRevocation: RelayLeaseRevocation;
   /** Sprint 018 ticket 006: the same already-`connect()`ed
    * {@link MbregistryClient} this module resolved and handed to
    * `createConnector`/`startMbregistryWatcher` — `cli.ts`'s `main()`
@@ -598,6 +602,7 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     reconciler,
     telemetry,
     statusPolling,
+    relayLeaseRevocation,
     mbregistryClient,
     mbregistryLabel,
     async stop(): Promise<void> {

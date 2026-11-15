@@ -95,6 +95,7 @@
 
 import { isHardwareRadioPair } from "@robot-console/protocol";
 import type { WireField } from "@robot-console/protocol";
+import type { RadioMap, SurveyState } from "./radio/radioWire.js";
 
 /** Which firmware a flash operation targets, when the source is a
  * configured release build. `"relay"` is the radio-relay board's
@@ -782,6 +783,42 @@ export interface SetStatusPollingMessage {
   enabled: boolean;
 }
 
+/** Client -> server: start a radio survey between two bridges, each named
+ * by its mbregistry relay link id. Refused with a `notice` unless both
+ * are free. */
+export interface SurveyStartMessage {
+  type: "survey-start";
+  relayA: string;
+  relayB: string;
+}
+
+/** Client -> server: end the running survey. */
+export interface SurveyStopMessage {
+  type: "survey-stop";
+}
+
+/** Client -> server: ask for the current {@link RadioMapMessage}, answered
+ * to this client alone. */
+export interface RadioMapGetMessage {
+  type: "radio-map-get";
+}
+
+/** Server -> client: the whole survey state, on every change and to a
+ * newly connected client. */
+export interface SurveyStateMessage {
+  type: "survey-state";
+  state: SurveyState;
+  seq: number;
+}
+
+/** Server -> client: the fleet channel map, on every change, to a newly
+ * connected client and in answer to `radio-map-get`. `available: false`
+ * means the registry has no channel map. */
+export interface RadioMapMessage extends RadioMap {
+  type: "radio-map";
+  seq: number;
+}
+
 /** Every message shape a client may send. */
 export type ClientMessage =
   | SessionOpenMessage
@@ -793,6 +830,9 @@ export type ClientMessage =
   | ForgetDeviceMessage
   | SetRadioOverrideMessage
   | SetStatusPollingMessage
+  | SurveyStartMessage
+  | SurveyStopMessage
+  | RadioMapGetMessage
   | GetWifiCredentialsMessage
   | SetWifiCredentialsMessage
   | ProvisionWifiMessage;
@@ -856,7 +896,9 @@ export type ServerMessage =
   | FlashLocalReadyMessage
   | TelemetryMessage
   | WifiCredentialsMessage
-  | WifiProvisionResultMessage;
+  | WifiProvisionResultMessage
+  | SurveyStateMessage
+  | RadioMapMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -948,6 +990,14 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return isNonEmptyString(value.linkId) && typeof value.enabled === "boolean"
         ? { type: "set-status-polling", linkId: value.linkId, enabled: value.enabled }
         : undefined;
+    case "survey-start":
+      return isNonEmptyString(value.relayA) && isNonEmptyString(value.relayB)
+        ? { type: "survey-start", relayA: value.relayA, relayB: value.relayB }
+        : undefined;
+    case "survey-stop":
+      return { type: "survey-stop" };
+    case "radio-map-get":
+      return { type: "radio-map-get" };
     case "get-wifi-credentials":
       return value.reveal === true ? { type: "get-wifi-credentials", reveal: true } : { type: "get-wifi-credentials" };
     case "set-wifi-credentials":

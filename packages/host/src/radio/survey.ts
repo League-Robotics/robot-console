@@ -13,7 +13,10 @@ import {
   type MapCaller,
 } from "../mbregistry/channelMap.js";
 import type { Store } from "../store/index.js";
+import type { SurveyChannelResult, SurveyState, SurveyStatus } from "./radioWire.js";
 import { surveyOrder } from "./surveyOrder.js";
+
+export type { SurveyChannelResult, SurveyState, SurveyStatus };
 
 export const SURVEY_GROUP = 77;
 export const SURVEY_MIN_CHANNEL = 11;
@@ -24,29 +27,6 @@ const SWEEP_LEASE_OWNER = "sweep";
 export interface SurveyLeases {
   acquire(relay: string): Promise<boolean>;
   release(relay: string): void;
-}
-
-export type SurveyStatus = "idle" | "running" | "stopping";
-
-export interface SurveyChannelResult {
-  channel: number;
-  outcome: "measured" | "skipped";
-  lossPct: number | null;
-  pollsSent: number;
-  pollsLost: number;
-}
-
-export interface SurveyState {
-  status: SurveyStatus;
-  relayA: string | null;
-  relayB: string | null;
-  runId: string | null;
-  channel: number | null;
-  total: number;
-  results: SurveyChannelResult[];
-  held: number;
-  error: string | null;
-  notice: string | null;
 }
 
 export interface SurveyDeps {

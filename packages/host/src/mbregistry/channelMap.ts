@@ -1,14 +1,10 @@
 import { MbregistryError, type MbregistryClient } from "./client.js";
 
-export type MapCaller = Pick<MbregistryClient, "call">;
+import type { ChannelScore, MapRowKind } from "../radio/radioWire.js";
 
-export interface ChannelScore {
-  channel: number;
-  score: number | null;
-  reports: number;
-  newest: number | null;
-  occupant: string | null;
-}
+export type { ChannelScore, MapRowKind };
+
+export type MapCaller = Pick<MbregistryClient, "call">;
 
 export interface ChannelScores {
   networkMac: string | null;
@@ -44,8 +40,6 @@ export interface StoredReport {
   measured_at: number;
   received_at: number;
 }
-
-export type MapRowKind = "default" | "reserved" | "none";
 
 export interface MapRow {
   name: string;

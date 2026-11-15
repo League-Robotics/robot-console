@@ -121,6 +121,10 @@ import {
   flashViaMbregistry as defaultFlashViaMbregistry,
 } from "./mbregistry/remoteFlash.js";
 import { parseHostPort, type MbregistryClient } from "./mbregistry/client.js";
+import { createMapHub, type MapHub } from "./radio/mapHub.js";
+import { createHostSurvey, surveyRelayProblem } from "./radio/surveyHost.js";
+import type { Survey } from "./radio/survey.js";
+import type { RelayLeaseRevocation } from "./connect/relayLeaseRevocation.js";
 import { resolveFlashPlan, type MbregistryStreamDevice } from "./link/adapters/mbregistryStream.js";
 import {
   enumerateDaplinkDevices as defaultEnumerateDaplinkDevices,
@@ -221,6 +225,8 @@ export interface ServerRuntime {
   /** The switch the harvester's `STATUS` poll consults. Optional so a
    * composition with no harvester (most tests) need not supply one. */
   readonly statusPolling?: StatusPollControl;
+  /** Lets a survey take a relay from the sweeper; absent in most tests. */
+  readonly relayLeaseRevocation?: RelayLeaseRevocation;
 }
 
 export interface StartServerOptions {
@@ -305,6 +311,10 @@ export interface StartServerOptions {
    * `label` for an `mbregistry`-transport flash — display-only, mirrors
    * `connect/connector.ts`'s `ConnectorDeps.mbregistryLabel`. */
   mbregistryLabel?: string;
+  /** Injectable survey engine; defaults to one built on `mbregistryClient`. */
+  survey?: Survey;
+  /** Injectable channel-map hub; defaults to one built on `mbregistryClient`. */
+  mapHub?: MapHub;
   /** Injectable `WebSocketServer` construction — defaults to a real
    * `new WebSocketServer({server: httpServer, maxPayload})`. See
    * {@link WebSocketServerLike}. */
@@ -739,6 +749,17 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   const flashViaLocalSocketFn = options.flashViaLocalSocket ?? defaultFlashViaLocalSocket;
   const mbregistryClient = options.mbregistryClient;
   const mbregistryLabel = options.mbregistryLabel;
+  const survey =
+    options.survey ??
+    (mbregistryClient
+      ? createHostSurvey({
+          store,
+          client: mbregistryClient,
+          label: mbregistryLabel ?? "robot-console",
+          ...(runtime.relayLeaseRevocation ? { revocation: runtime.relayLeaseRevocation } : {}),
+        })
+      : undefined);
+  const mapHub = options.mapHub ?? (mbregistryClient ? createMapHub({ client: mbregistryClient }) : undefined);
   // Sprint 017 ticket 003: flash orchestration's board_owner exclusivity
   // and session close-first handoff now live in `connect/flasher.ts`,
   // not inline here -- see that module's own doc comment. `flashFn`
@@ -956,6 +977,24 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   const unsubscribeNotice = runtime.telemetry.onNotice((linkId, message) => {
     sendNotice(linkId, "info", message);
   });
+
+  function radioMapMessage(): ServerMessage {
+    const map = mapHub?.get() ?? { available: false, networkMac: null, scores: [], robots: [] };
+    return { type: "radio-map", ...map, seq: nextSeq() };
+  }
+  function surveyStateMessage(): ServerMessage | undefined {
+    return survey ? { type: "survey-state", state: survey.state(), seq: nextSeq() } : undefined;
+  }
+
+  let reportedResults = 0;
+  const unsubscribeSurvey = survey?.onChange((state) => {
+    broadcast(surveyStateMessage() as ServerMessage);
+    if (state.results.length !== reportedResults || state.status === "idle") {
+      reportedResults = state.results.length;
+      void mapHub?.refreshScores().catch(() => {});
+    }
+  });
+  const unsubscribeMapHub = mapHub?.onChange(() => broadcast(radioMapMessage()));
 
   // -----------------------------------------------------------------
   // Flash orchestration (module doc comment's own section)
@@ -1323,6 +1362,44 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     await closeSession({ reconciler: runtime.reconciler }, message.linkId);
   });
 
+  handlers.set("survey-start", async (_ws, message) => {
+    if (message.type !== "survey-start") {
+      return;
+    }
+    if (!survey) {
+      sendNotice(undefined, "warn", "radio survey needs an mbregistry connection");
+      return;
+    }
+    const problem = surveyRelayProblem(store, message.relayA, message.relayB);
+    if (problem !== null) {
+      sendNotice(undefined, "warn", `survey not started: ${problem}`);
+      return;
+    }
+    if (survey.state().status !== "idle") {
+      sendNotice(undefined, "warn", "survey not started: a survey is already running");
+      return;
+    }
+    void survey.start({ relayA: message.relayA, relayB: message.relayB }).catch((error: unknown) => {
+      sendNotice(undefined, "warn", `survey not started: ${errorMessage(error)}`);
+    });
+  });
+
+  handlers.set("survey-stop", async (_ws, message) => {
+    if (message.type !== "survey-stop") {
+      return;
+    }
+    await survey?.stop();
+  });
+
+  handlers.set("radio-map-get", async (ws, message) => {
+    if (message.type !== "radio-map-get") {
+      return;
+    }
+    if (ws.readyState === WS_OPEN) {
+      ws.send(JSON.stringify(radioMapMessage()));
+    }
+  });
+
   handlers.set("set-status-polling", async (_ws, message) => {
     if (message.type !== "set-status-polling") {
       return;
@@ -1537,6 +1614,13 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     });
 
     ws.send(JSON.stringify(buildCurrentSnapshot() satisfies ServerMessage));
+    const initialSurvey = surveyStateMessage();
+    if (initialSurvey) {
+      ws.send(JSON.stringify(initialSurvey));
+    }
+    if (mapHub) {
+      ws.send(JSON.stringify(radioMapMessage()));
+    }
 
     ws.on("message", (data, isBinary) => {
       if (isBinary) {
@@ -1579,6 +1663,8 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     unsubscribeStoreChange();
     unsubscribeTelemetry();
     unsubscribeNotice();
+    unsubscribeSurvey?.();
+    unsubscribeMapHub?.();
     wss.close(() => {});
     throw error;
   }
@@ -1586,6 +1672,9 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   const address = httpServer.address();
   const actualPort = address && typeof address === "object" ? address.port : port;
   boundPort = actualPort;
+  if (!options.mapHub) {
+    mapHub?.start();
+  }
 
   return {
     port: actualPort,
@@ -1595,6 +1684,14 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       unsubscribeStoreChange();
       unsubscribeTelemetry();
       unsubscribeNotice();
+      unsubscribeSurvey?.();
+      unsubscribeMapHub?.();
+      if (!options.mapHub) {
+        mapHub?.stop();
+      }
+      if (!options.survey) {
+        await survey?.stop().catch(() => {});
+      }
       // Stop accepting new connections/commands immediately (bounding
       // how long the drain below can run for), but do not yet sever
       // already-open clients -- they can still observe a final

@@ -228,6 +228,24 @@ describe("parseClientMessage", () => {
     });
   });
 
+  describe("survey and radio map messages", () => {
+    it("accepts survey-start with two relay ids, survey-stop and radio-map-get", () => {
+      expect(parseClientMessage({ type: "survey-start", relayA: "a", relayB: "b" })).toEqual({
+        type: "survey-start",
+        relayA: "a",
+        relayB: "b",
+      });
+      expect(parseClientMessage({ type: "survey-stop" })).toEqual({ type: "survey-stop" });
+      expect(parseClientMessage({ type: "radio-map-get" })).toEqual({ type: "radio-map-get" });
+    });
+
+    it("rejects a survey-start with a missing, empty or non-string relay", () => {
+      expect(parseClientMessage({ type: "survey-start", relayA: "a" })).toBeUndefined();
+      expect(parseClientMessage({ type: "survey-start", relayA: "a", relayB: "" })).toBeUndefined();
+      expect(parseClientMessage({ type: "survey-start", relayA: 1, relayB: "b" })).toBeUndefined();
+    });
+  });
+
   describe("set-radio-override", () => {
     it("accepts a well-formed {channel, group} message", () => {
       expect(parseClientMessage({ type: "set-radio-override", deviceId: 1198504156, channel: 41, group: 3 })).toEqual({

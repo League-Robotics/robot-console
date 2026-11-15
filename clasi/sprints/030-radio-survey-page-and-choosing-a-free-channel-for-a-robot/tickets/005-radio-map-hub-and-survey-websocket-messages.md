@@ -1,7 +1,7 @@
 ---
 id: '005'
 title: Radio map hub and survey WebSocket messages
-status: open
+status: done
 use-cases:
 - SUC-001
 - SUC-004
@@ -35,13 +35,13 @@ carry no session and no lease; otherwise a `notice` and no run.
 
 ## Acceptance Criteria
 
-- [ ] Hub: a `map_row` event updates one robot without a full reload; `lossPct` is
+- [x] Hub: a `map_row` event updates one robot without a full reload; `lossPct` is
       derived from the scores; `no_channel_map` gives `available:false`.
-- [ ] `survey-start` / `survey-stop` drive a fake survey; two connected sockets both
+- [x] `survey-start` / `survey-stop` drive a fake survey; two connected sockets both
       receive identical `survey-state` broadcasts.
-- [ ] A late-connecting socket receives the current `survey-state` and `radio-map`.
-- [ ] Invalid or busy-relay `survey-start` yields a `notice` and no survey.
-- [ ] `parseClientMessage` rejects malformed new messages.
+- [x] A late-connecting socket receives the current `survey-state` and `radio-map`.
+- [x] Invalid or busy-relay `survey-start` yields a `notice` and no survey.
+- [x] `parseClientMessage` rejects malformed new messages.
 
 ## Testing
 

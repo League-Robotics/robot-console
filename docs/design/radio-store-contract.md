@@ -10,15 +10,16 @@ is a test double that speaks exactly this contract.
 Commands are `RUN` commands with an underscore-prefixed name, registered with
 `onRun` and `runSignature` in `setupRobot()` beside `_netshow`, `_netset`,
 `_netclear` and `_reboot`. The console sends each as a normal sequenced wire
-line, for example `RUN _radioset 63 30 #7`, and reads whatever the robot sends
-until the matching `ack`/`nack` arrives, or 1500 ms pass.
+line, for example `RUN _radioset 63 30 #7`, and waits for a `radiostore.*`
+line, a `nack`, or 1500 ms.
 
 Arguments reach the handler as space-separated text (`runArgText`,
 `runArgCount`). A reply is one JSON object per line built with
 `report("radiostore.values")...send()` followed by `flushReports()`, exactly as
 `reportWifiAddress()` does. Several reports may be packed into one frame
-separated by `\n`; the console splits them. The reply must be sent before the
-handler returns, so it precedes the `ack`.
+separated by `\n`; the console splits them. The firmware acks a `RUN` when it
+accepts it and runs the handler afterwards, so the `ack` comes first and the
+reply follows it (measured on tigez, pxt-nezha-diffdrive v1.20261115.2).
 
 Reply lines other than `radiostore.*` (`DBG:`, status, other events) may appear
 in the same window and are ignored.
@@ -96,8 +97,8 @@ treated as not a radio-store reply.
 ## Detection of firmware without the feature
 
 A robot whose firmware lacks these commands answers `_radioshow` with a `nack`
-(unknown run name) or with nothing. The console treats a nack, an `ack` with no
-`radiostore.*` line, or no `radiostore.*` line within 1500 ms of sending, as
+(unknown run name) or with nothing. The console treats a nack, or no
+`radiostore.*` line within 1500 ms of sending, as
 "this robot has no stored radio setting" and offers nothing that depends on it.
 A firmware that implements the feature must therefore always answer all three
 commands with a `radiostore.*` line, even when the stored state is empty.
@@ -108,51 +109,51 @@ Nothing stored, running the name-derived address:
 
 ```
 -> RUN _radioshow #3
-<- {"ev":"radiostore.values","stored":0,"use_ch":12,"use_grp":30,"src":"name"}
 <- ack 3
+<- {"ev":"radiostore.values","stored":0,"use_ch":12,"use_grp":30,"src":"name"}
 ```
 
 Store channel 63, group 30 (the radio in use is unchanged until reboot):
 
 ```
 -> RUN _radioset 63 30 #4
-<- {"ev":"radiostore.values","ch":63,"grp":30,"stored":1,"use_ch":12,"use_grp":30,"src":"name"}
 <- ack 4
+<- {"ev":"radiostore.values","ch":63,"grp":30,"stored":1,"use_ch":12,"use_grp":30,"src":"name"}
 ```
 
 After `RUN _reboot`, the same query reports the stored address in use:
 
 ```
 -> RUN _radioshow #1
-<- {"ev":"radiostore.values","ch":63,"grp":30,"stored":1,"use_ch":63,"use_grp":30,"src":"stored"}
 <- ack 1
+<- {"ev":"radiostore.values","ch":63,"grp":30,"stored":1,"use_ch":63,"use_grp":30,"src":"stored"}
 ```
 
 Program sets its own address, which wins over a stored one:
 
 ```
 -> RUN _radioshow #1
-<- {"ev":"radiostore.values","ch":63,"grp":30,"stored":1,"use_ch":5,"use_grp":9,"src":"program"}
 <- ack 1
+<- {"ev":"radiostore.values","ch":63,"grp":30,"stored":1,"use_ch":5,"use_grp":9,"src":"program"}
 ```
 
 Rejected values:
 
 ```
 -> RUN _radioset 90 30 #5
-<- {"ev":"radiostore.fail","why":"range"}
 <- ack 5
+<- {"ev":"radiostore.fail","why":"range"}
 -> RUN _radioset 12 #6
-<- {"ev":"radiostore.fail","why":"args"}
 <- ack 6
+<- {"ev":"radiostore.fail","why":"args"}
 ```
 
 Clear:
 
 ```
 -> RUN _radioclear #7
-<- {"ev":"radiostore.values","stored":0,"use_ch":63,"use_grp":30,"src":"stored"}
 <- ack 7
+<- {"ev":"radiostore.values","stored":0,"use_ch":63,"use_grp":30,"src":"stored"}
 ```
 
 Firmware without the feature:

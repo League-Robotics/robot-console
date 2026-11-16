@@ -1,4 +1,4 @@
-import { sendCommandWithReply, type SendCommandWithReplyResult } from "../connect/sessionOps.js";
+import { sendCommand, sendCommandWithReply } from "../connect/sessionOps.js";
 import type { ConnectedSession } from "../connect/connector.js";
 
 export const RADIO_STORE_REPLY_WINDOW_MS = 1500;
@@ -87,22 +87,61 @@ export function parseRadioStoreReply(reply: readonly string[]): RadioStoreResult
   return { kind: "unsupported" };
 }
 
-function run(session: ConnectedSession, fields: readonly (string | number)[]): Promise<SendCommandWithReplyResult> {
-  return sendCommandWithReply(session, "RUN", fields, RADIO_STORE_REPLY_WINDOW_MS);
+// The robot acks a RUN when it accepts it and sends the handler's report
+// afterwards, so the reply is awaited past the ack: until a radiostore line,
+// a nack, or the window.
+function run(session: ConnectedSession, fields: readonly (string | number)[]): Promise<RadioStoreResult> {
+  return new Promise<RadioStoreResult>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (result: RadioStoreResult): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      unsubscribeInbound();
+      unsubscribeAckNack();
+      resolve(result);
+    };
+    const unsubscribeInbound = session.link.onInboundLine((line: string) => {
+      const result = parseRadioStoreReply([line]);
+      if (result.kind !== "unsupported") {
+        finish(result);
+      }
+    });
+    const unsubscribeAckNack = session.link.onAckNack((event) => {
+      if (event.kind === "nack") {
+        finish({ kind: "unsupported" });
+      }
+    });
+    try {
+      sendCommand(session, "RUN", fields);
+    } catch (error) {
+      settled = true;
+      unsubscribeInbound();
+      unsubscribeAckNack();
+      reject(error);
+      return;
+    }
+    timer = setTimeout(() => finish({ kind: "unsupported" }), RADIO_STORE_REPLY_WINDOW_MS);
+  });
 }
 
 export async function show(session: ConnectedSession): Promise<RadioStoreResult> {
-  return parseRadioStoreReply((await run(session, ["_radioshow"])).reply);
+  return run(session, ["_radioshow"]);
 }
 
 export async function set(session: ConnectedSession, channel: number, group: number): Promise<RadioStoreResult> {
-  return parseRadioStoreReply((await run(session, ["_radioset", channel, group])).reply);
+  return run(session, ["_radioset", channel, group]);
 }
 
 export async function clear(session: ConnectedSession): Promise<RadioStoreResult> {
-  return parseRadioStoreReply((await run(session, ["_radioclear"])).reply);
+  return run(session, ["_radioclear"]);
 }
 
 export async function reboot(session: ConnectedSession): Promise<void> {
-  await run(session, ["_reboot"]);
+  await sendCommandWithReply(session, "RUN", ["_reboot"], RADIO_STORE_REPLY_WINDOW_MS);
 }

@@ -87,10 +87,10 @@ export function createFakeRobotRadio(options: FakeRobotRadioOptions = {}): FakeR
       inbound.forEach((listener) => listener(text));
     }
     const reply = handle(fields);
-    if (reply !== undefined) {
-      inbound.forEach((listener) => listener(reply));
-    }
     acks.forEach((listener) => listener({ kind: "ack", n }));
+    if (reply !== undefined) {
+      queueMicrotask(() => inbound.forEach((listener) => listener(reply)));
+    }
     return line;
   }
 

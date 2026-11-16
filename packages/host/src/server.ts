@@ -534,6 +534,7 @@ function usbSerialFromLinkId(linkId: string): string | undefined {
 
 const RADIO_REOPEN_TIMEOUT_MS = 20_000;
 const RADIO_REOPEN_POLL_MS = 500;
+const RADIO_SAME_SESSION_AFTER_MS = 6_000;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -1428,19 +1429,29 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   }
 
   function sessionForDevice(deviceId: number): ConnectedSession | undefined {
+    let other: ConnectedSession | undefined;
     for (const session of runtime.reconciler.sessions.values()) {
-      if (session.deviceId === deviceId) {
+      if (session.deviceId !== deviceId) {
+        continue;
+      }
+      if (session.transport === "usb" || session.transport === "mbregistry") {
         return session;
       }
+      other ??= session;
     }
-    return undefined;
+    return other;
   }
 
   async function reopenedSession(deviceId: number, previous: ConnectedSession | undefined): Promise<ConnectedSession | undefined> {
-    const deadline = Date.now() + RADIO_REOPEN_TIMEOUT_MS;
+    const started = Date.now();
+    const deadline = started + RADIO_REOPEN_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const found = sessionForDevice(deviceId);
       if (found !== undefined && found !== previous) {
+        return found;
+      }
+      // A USB serial session outlives the robot's reset.
+      if (found !== undefined && Date.now() - started >= RADIO_SAME_SESSION_AFTER_MS) {
         return found;
       }
       await new Promise((resolve) => setTimeout(resolve, RADIO_REOPEN_POLL_MS));

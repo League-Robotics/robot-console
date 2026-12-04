@@ -266,16 +266,15 @@ function wheelVelocities(direction: DriveDirection, speed: number): [number, num
   }
 }
 
-/** The speed box's bounds, `[mm/s]`; anything else drives at the default. */
-export const DRIVE_SPEED_MIN_MM_S = 10;
-export const DRIVE_SPEED_MAX_MM_S = 500;
-
-/** The held-drive speed the box's text stands for. */
-export function driveSpeedFrom(text: string): number {
+/** The held-drive speed the box's text stands for, `[mm/s]`, or `null`
+ * when the text is not a positive number. There is no maximum: the robot
+ * is asked for exactly what was typed and runs as fast as it can when that
+ * is beyond its motors. Nothing is substituted -- an unusable entry drives
+ * nothing and the box says so (2026-12-04: a silent fallback to the
+ * default made 800 mm/s drive at 150). */
+export function driveSpeedFrom(text: string): number | null {
   const value = Number(text);
-  return Number.isFinite(value) && value >= DRIVE_SPEED_MIN_MM_S && value <= DRIVE_SPEED_MAX_MM_S
-    ? value
-    : DRIVE_VELOCITY_MM_S;
+  return text.trim() !== "" && Number.isFinite(value) && value > 0 ? value : null;
 }
 
 /** The `MOVE_X` displacement one nudge of each direction commands, plus
@@ -409,9 +408,13 @@ export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: 
     if (!linkOpen || activeRef.current !== null) {
       return;
     }
+    const speed = driveSpeedFrom(speedText);
+    if (speed === null) {
+      return;
+    }
     activeRef.current = direction;
     setActiveDirection(direction);
-    held.setTarget(wheelVelocities(direction, driveSpeedFrom(speedText)));
+    held.setTarget(wheelVelocities(direction, speed));
   }
 
   /** One-shot fixed turn -- a click, not a hold. See this module's doc
@@ -593,13 +596,18 @@ export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: 
           data-testid="drive-speed"
           type="number"
           inputMode="numeric"
-          min={DRIVE_SPEED_MIN_MM_S}
-          max={DRIVE_SPEED_MAX_MM_S}
+          min={0}
           step={10}
           value={speedText}
+          aria-invalid={driveSpeedFrom(speedText) === null}
           onChange={(event) => setSpeedText(event.target.value)}
         />{" "}
         mm/s
+        {driveSpeedFrom(speedText) === null && (
+          <span className="drive-controls-speed-invalid" role="alert" data-testid="drive-speed-invalid">
+            {" "}Enter a speed in mm/s
+          </span>
+        )}
         {estopped && (
           <button
             type="button"

@@ -171,7 +171,7 @@ describe("DriveControls speed box", () => {
     ]);
   });
 
-  it("falls back to the default for an empty or out-of-range speed", () => {
+  it("sends any positive speed as typed, with no maximum", () => {
     const { el, socket } = mountControls(openLink());
     setSpeed(el, "5000");
     const forward = el.querySelector<HTMLButtonElement>('[data-testid="drive-forward"]')!;
@@ -179,8 +179,22 @@ describe("DriveControls speed box", () => {
       forward.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     });
     expect(sentMessages(socket)).toEqual([
-      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [150, 150, 400] },
+      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [5000, 5000, 400] },
     ]);
+    expect(el.querySelector('[data-testid="drive-speed-invalid"]')).toBeNull();
+  });
+
+  it("drives nothing and says so for an empty or non-positive speed", () => {
+    for (const text of ["", "0", "-50", "fast"]) {
+      const { el, socket } = mountControls(openLink());
+      setSpeed(el, text);
+      const forward = el.querySelector<HTMLButtonElement>('[data-testid="drive-forward"]')!;
+      act(() => {
+        forward.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      });
+      expect(sentMessages(socket)).toEqual([]);
+      expect(el.querySelector('[data-testid="drive-speed-invalid"]')?.textContent).toContain("Enter a speed");
+    }
   });
 });
 

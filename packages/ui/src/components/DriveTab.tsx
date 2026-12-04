@@ -160,7 +160,7 @@ export function DriveTab({ link, name }: DriveTabProps) {
   const { sendCommand } = useWsActions();
   const engine = useDriveEngine(linkId, linkOpen);
   const [speedText, setSpeedText] = useState(String(DRIVE_VELOCITY_MM_S));
-  const speedRef = useRef(DRIVE_VELOCITY_MM_S);
+  const speedRef = useRef<number | null>(DRIVE_VELOCITY_MM_S);
   speedRef.current = driveSpeedFrom(speedText);
   const [heldKeys, setHeldKeys] = useState<string[]>([]);
   const [gamepadId, setGamepadId] = useState<string | null>(null);
@@ -200,7 +200,8 @@ export function DriveTab({ link, name }: DriveTabProps) {
   useEffect(() => {
     const held = new Set<string>();
     const sync = () => {
-      engine.setSource("keyboard", keyboardTarget(held, speedRef.current));
+      const speed = speedRef.current;
+      engine.setSource("keyboard", speed === null ? null : keyboardTarget(held, speed));
       setHeldKeys([...held]);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -277,7 +278,8 @@ export function DriveTab({ link, name }: DriveTabProps) {
         lastId = id;
         setGamepadId(id);
       }
-      const target = pad ? gamepadTarget(pad.axes[0] ?? 0, pad.axes[1] ?? 0, speedRef.current) : null;
+      const speed = speedRef.current;
+      const target = pad && speed !== null ? gamepadTarget(pad.axes[0] ?? 0, pad.axes[1] ?? 0, speed) : null;
       const changed =
         (target === null) !== (lastTarget === null) ||
         (target !== null && lastTarget !== null && (target[0] !== lastTarget[0] || target[1] !== lastTarget[1]));

@@ -87,6 +87,14 @@ describe("useHeldDrive", () => {
     expect(sendCommand).toHaveBeenCalledWith(LINK_ID, "WHEELS_V", [150, 150, 400]);
   });
 
+  it("sends whole mm/s for a fractional target (the robot rejects a decimal point)", () => {
+    const { sendCommand, engine } = mountHarness(LINK_ID, true);
+    act(() => {
+      engine.setTarget([74.52683957492503, -74.52683957492503]);
+    });
+    expect(sendCommand).toHaveBeenCalledWith(LINK_ID, "WHEELS_V", [75, -75, 400]);
+  });
+
   it("resends every 150ms while held, comfortably inside the 400ms lease", () => {
     vi.useFakeTimers();
     const { sendCommand, engine } = mountHarness(LINK_ID, true);

@@ -104,7 +104,14 @@ export function useHeldDrive(sendCommand: SendCommand, linkId: string, linkOpen:
     const resend = () => {
       const target = active.current;
       if (target !== null) {
-        sendRef.current(linkIdRef.current, "WHEELS_V", [target[0], target[1], HELD_DRIVE_LEASE_MS]);
+        // The wire takes whole mm/s only: the robot answers `err 2` to a
+        // decimal point, and a turn rate converted through the track
+        // width is almost never whole.
+        sendRef.current(linkIdRef.current, "WHEELS_V", [
+          Math.round(target[0]),
+          Math.round(target[1]),
+          HELD_DRIVE_LEASE_MS,
+        ]);
       }
     };
     resend();

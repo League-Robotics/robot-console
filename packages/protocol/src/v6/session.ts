@@ -220,14 +220,29 @@ export interface AckNackEvent {
    * for reporting; the session has already resynced to `N`
    * ({@link Session.resyncTo}) so the next `send()` reuses that id and
    * the stream moves on. Absent otherwise.
+   *
+   * Reached sooner when the robot says why: an `err 2 #N` (bad argument)
+   * for the same pending command {@link MAX_BAD_ARG_REJECTIONS} times
+   * gives up on the next `nack N`, with {@link badArgument} set.
    */
   readonly gaveUp?: string;
+  /** Set with {@link gaveUp} when the robot answered `err 2` for the
+   * dropped line: it arrived, but its arguments were not accepted. */
+  readonly badArgument?: true;
 }
 
 /** How many times the same pending id may be resent to the same
  * `nack N` before {@link Session.handleReply} gives up on it -- see
  * {@link AckNackEvent.gaveUp}. */
 export const MAX_RESENDS = 3;
+
+/** How many `err 2` replies for one pending command end its retries. Two,
+ * not one: a line garbled in transit also reads as a bad argument, and
+ * one resend rescues it. */
+export const MAX_BAD_ARG_REJECTIONS = 2;
+
+/** protocol.md's ERR_BADARG. */
+const ERR_BAD_ARGUMENT = "2";
 
 /**
  * Returned by {@link Session.handleReply} for an `ack`/`nack` line that
@@ -291,6 +306,9 @@ export class Session {
    * give-up counter behind {@link AckNackEvent.gaveUp}. */
   private lastResendN = 0;
   private resendStreak = 0;
+  /** The pending id most recently refused with `err 2`, and how often. */
+  private badArgId = 0;
+  private badArgCount = 0;
 
   /** The host's current best belief about the highest sequence id the
    * robot has fully accepted — see the module doc comment for exactly
@@ -338,6 +356,8 @@ export class Session {
     this.seq = n - 1;
     this.lastResendN = 0;
     this.resendStreak = 0;
+    this.badArgId = 0;
+    this.badArgCount = 0;
   }
 
   /** Every id currently pending, ascending. Exposed for callers/tests
@@ -374,9 +394,13 @@ export class Session {
         `"${verb}" is not one of the 11 id-bearing verbs (${[...SEQUENCED_VERBS].join(" ")}) -- use sendUnsequenced() instead`,
       );
     }
+    // The robot matches TLM's mode (OFF, POSE, ...) case-sensitively.
+    // Only TLM: other verbs' arguments can be case-sensitive names.
+    const wireFields =
+      normalized === "TLM" ? fields.map((field) => (typeof field === "string" ? field.toUpperCase() : field)) : fields;
     const id = this.nextId++;
-    const line = encodeLine(normalized, fields, id);
-    this.pending.set(id, { id, verb: normalized, fields, line });
+    const line = encodeLine(normalized, wireFields, id);
+    this.pending.set(id, { id, verb: normalized, fields: wireFields, line });
     return line;
   }
 
@@ -444,6 +468,8 @@ export class Session {
     // streak-reset-after-connect test for the pinned regression case.
     this.lastResendN = 0;
     this.resendStreak = 0;
+    this.badArgId = 0;
+    this.badArgCount = 0;
     return encodeLine("HELLO", []);
   }
 
@@ -490,7 +516,8 @@ export class Session {
    * non-integer `n`/`lastDone`) — this **never throws**, even for wire
    * input this class cannot make sense of, matching `codec.ts`'s own
    * "wire input is data, never an exception" posture; and `null` for
-   * every other reply verb (`pong`, `status`, `id`, `ver`, `help`,
+   * every other reply verb (an `err 2` is also counted against its
+   * pending command, see {@link AckNackEvent.gaveUp}) (`pong`, `status`, `id`, `ver`, `help`,
    * `estop`, `err`, `ret`, `debug`, `device`, ...) — this class has no
    * opinion about those, a caller reads them off wherever it already has
    * the decoded line.
@@ -511,7 +538,24 @@ export class Session {
     if (reply.verb === "nack") {
       return this.handleNack(reply.fields);
     }
+    if (reply.verb === "err") {
+      this.noteRejection(reply);
+    }
     return null;
+  }
+
+  /** Count an `err 2 #id` against a command still awaiting its ack. The
+   * robot sends it just before the `nack` that asks for the same id; an
+   * `err` for an already-acked command finds nothing pending. */
+  private noteRejection(reply: DecodedLine): void {
+    if (reply.id === undefined || reply.fields[0] !== ERR_BAD_ARGUMENT || !this.pending.has(reply.id)) {
+      return;
+    }
+    if (this.badArgId !== reply.id) {
+      this.badArgId = reply.id;
+      this.badArgCount = 0;
+    }
+    this.badArgCount++;
   }
 
   private handleAck(fields: readonly string[]): AckNackEvent | MalformedReplyEvent {
@@ -526,6 +570,8 @@ export class Session {
     this.retireThrough(n);
     this.lastResendN = 0;
     this.resendStreak = 0;
+    this.badArgId = 0;
+    this.badArgCount = 0;
     return { kind: "ack", n, seq: this.seq, lastDone, lastDoneReason: reason, resend: [], desynced: false };
   }
 
@@ -576,10 +622,21 @@ export class Session {
         this.lastResendN = n;
         this.resendStreak = 1;
       }
-      if (this.resendStreak > MAX_RESENDS) {
+      const badArgument = this.badArgId === n && this.badArgCount >= MAX_BAD_ARG_REJECTIONS;
+      if (badArgument || this.resendStreak > MAX_RESENDS) {
         const dropped = this.pending.get(n)?.line ?? "";
         this.resyncTo(n);
-        return { kind: "nack", n, seq: this.seq, lastDone, lastDoneReason: reason, resend: [], desynced: false, gaveUp: dropped };
+        return {
+          kind: "nack",
+          n,
+          seq: this.seq,
+          lastDone,
+          lastDoneReason: reason,
+          resend: [],
+          desynced: false,
+          gaveUp: dropped,
+          ...(badArgument ? { badArgument } : {}),
+        };
       }
     }
 

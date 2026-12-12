@@ -127,5 +127,9 @@ export function receive(session: Session, raw: string, options: ReceiveOptions =
     return { resend, ackNack: event, line: decoded };
   }
 
+  if (decoded.verb === "err") {
+    // Always null, but the session counts it toward giving up.
+    session.handleReply(decoded);
+  }
   return { resend: [], line: decoded };
 }

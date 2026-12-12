@@ -577,9 +577,12 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
           return;
         }
         if (event.gaveUp !== undefined) {
+          const line = event.gaveUp.replace(/\n$/, "");
           onNotice(
             linkId,
-            `The robot kept rejecting "${event.gaveUp.replace(/\n$/, "")}" as malformed -- dropped it and continued at #${event.n}.`,
+            event.badArgument === true
+              ? `The robot did not accept the arguments of "${line}" -- dropped it and continued at #${event.n}.`
+              : `The robot kept rejecting "${line}" as malformed -- dropped it and continued at #${event.n}.`,
           );
           return;
         }

@@ -9,6 +9,7 @@ import {
   SessionError,
   SEQUENCED_VERBS,
   MAX_RESENDS,
+  MAX_BAD_ARG_REJECTIONS,
   type AckNackEvent,
   type MalformedReplyEvent,
 } from "./session.js";
@@ -563,6 +564,55 @@ describe("a robot whose sequence reset below every pending id is a desync, not a
     // The stream moves on: the next command reuses the id the robot is waiting for.
     expect(session.send("GET", [])).toBe("GET #1\n");
     expect(session.nextSequenceId).toBe(2);
+  });
+
+  it("gives up after one resend when the robot answers err 2 for the line, and says the arguments were refused", () => {
+    const session = new Session();
+    const bad = session.send("RUN", []); // #1
+    const refuse = () => {
+      expect(session.handleReply(decodeLine("err 2 #1") as DecodedLine)).toBeNull();
+      return session.handleReply(decodeLine("nack 1 0 none") as DecodedLine) as AckNackEvent;
+    };
+    for (let i = 1; i < MAX_BAD_ARG_REJECTIONS; i++) {
+      expect(refuse().resend).toEqual([bad]);
+    }
+    const event = refuse();
+    expect(event.gaveUp).toBe(bad);
+    expect(event.badArgument).toBe(true);
+    expect(event.resend).toEqual([]);
+    expect(session.nextSequenceId).toBe(1);
+  });
+
+  it("a late err 2 + nack for a dropped line does not cost the next command its retry", () => {
+    const session = new Session();
+    session.send("RUN", []); // #1
+    for (let i = 0; i < MAX_BAD_ARG_REJECTIONS; i++) {
+      session.handleReply(decodeLine("err 2 #1") as DecodedLine);
+      session.handleReply(decodeLine("nack 1 0 none") as DecodedLine);
+    }
+    const next = session.send("STOP"); // reuses #1
+    session.handleReply(decodeLine("err 2 #1") as DecodedLine);
+    const event = session.handleReply(decodeLine("nack 1 0 none") as DecodedLine) as AckNackEvent;
+    expect(event.gaveUp).toBeUndefined();
+    expect(event.resend).toEqual([next]);
+  });
+
+  it("err codes other than 2, and err for an acked command, never hasten giving up", () => {
+    const session = new Session();
+    session.send("GET", []); // #1
+    session.handleReply(decodeLine("ack 1 0 none") as DecodedLine);
+    session.handleReply(decodeLine("err 2 #1") as DecodedLine);
+    session.send("GET", []); // #2
+    session.handleReply(decodeLine("err 3 #2") as DecodedLine);
+    session.handleReply(decodeLine("err 3 #2") as DecodedLine);
+    const event = session.handleReply(decodeLine("nack 2 0 none") as DecodedLine) as AckNackEvent;
+    expect(event.gaveUp).toBeUndefined();
+  });
+
+  it("capitalizes TLM's mode, and leaves other verbs' arguments alone", () => {
+    const session = new Session();
+    expect(session.send("tlm", ["off"])).toBe("TLM OFF #1\n");
+    expect(session.send("RUN", ["calWheels"])).toBe("RUN calWheels #2\n");
   });
 
   it("the give-up counter resets on progress: alternating nacks for different ids never trip it", () => {

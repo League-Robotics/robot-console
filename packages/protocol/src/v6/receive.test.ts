@@ -79,6 +79,17 @@ describe("receive()", () => {
     );
   });
 
+  it("counts an err 2 toward giving up, while still dispatching it as a line", () => {
+    const session = new Session();
+    const bad = session.send("RUN"); // #1
+    expect(receive(session, "err 2 #1").line).toEqual(expect.objectContaining({ verb: "err", id: 1 }));
+    expect(receive(session, "nack 1 0 none").resend).toEqual([bad]);
+    receive(session, "err 2 #1");
+    expect(receive(session, "nack 1 0 none").ackNack).toEqual(
+      expect.objectContaining({ gaveUp: bad, badArgument: true }),
+    );
+  });
+
   it("reproduces the gap-stall-recover scenario end to end through raw wire text (previously exercised only via host/link/LineRouter.test.ts)", () => {
     const session = new Session();
     session.connect();

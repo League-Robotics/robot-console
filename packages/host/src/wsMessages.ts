@@ -186,7 +186,7 @@ export type LinkState =
  * fell back to the name-derived default") is spelled out on the wire as
  * `"derived"` rather than sent as a bare null, so a client never needs
  * to know that absence-means-derived convention itself. */
-export type RadioSourceWire = "override" | "registry" | "derived";
+export type RadioSourceWire = "robot" | "override" | "registry" | "derived";
 
 /** Who opened a session -- mirrors `store/index.ts`'s own `SessionOrigin`
  * verbatim; see {@link Transport}'s own doc comment for why this is an

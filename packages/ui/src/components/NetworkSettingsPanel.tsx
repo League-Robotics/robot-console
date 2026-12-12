@@ -3,16 +3,15 @@
  * address and its radio address on the Calibration tab, one row each,
  * with Save, Write to robot and Restart robot.
  *
- * Save keeps the Wi-Fi network on this computer and persists the radio
- * address as the robot's override on the host (`set-radio-override`),
- * which the code block then shows. "Revert to derived" appears while the
+ * Save keeps the Wi-Fi network on this computer and writes a changed radio
+ * address to the robot (`radio-save`), which restarts it. "Revert to derived" appears while the
  * address is an override and clears it. Write to robot stores the saved Wi-Fi network and the
  * Wi-Fi address on the robot and sends the calibration values. The robot
  * uses a stored network or address from its next restart.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SnapshotDevice, SnapshotLink } from "@robot-console/host/src/wsMessages.js";
-import { useLinkLog, useSendable, useWifiCredentials, useWifiProvisionResult, useWsActions } from "../ws/WsProvider";
+import { useLinkLog, useRadioDevice, useSendable, useWifiCredentials, useWifiProvisionResult, useWsActions } from "../ws/WsProvider";
 import type { RadioAddress } from "../pages/RelayPage";
 import { describeCalibrationWrites, writeCalibration, type CalibrationWrite } from "../lib/calibrationWrite";
 import { validateRadioOverrideInput } from "../lib/radioAddress";
@@ -54,6 +53,9 @@ export function NetworkSettingsPanel({
 
   const [radioDraft, setRadioDraftState] = useState({ channel: String(radio.channel), group: String(radio.group) });
   const [radioError, setRadioError] = useState<string | null>(null);
+  const radioSave = useRadioDevice(device.id)?.save;
+  const [radioSaveBaseline, setRadioSaveBaseline] = useState<number | null>(null);
+  const radioResult = radioSaveBaseline !== null && radioSave && radioSave.seq > radioSaveBaseline ? radioSave.result : undefined;
   function setRadioDraft(next: { channel: string; group: string }): void {
     setRadioDraftState(next);
     const channel = Number(next.channel);
@@ -81,7 +83,8 @@ export function NetworkSettingsPanel({
     const problem = validateRadioOverrideInput(channel, group);
     setRadioError(problem);
     if (problem === null && (channel !== device.radio.channel || group !== device.radio.group)) {
-      send({ type: "set-radio-override", deviceId: device.id, channel, group });
+      send({ type: "radio-save", deviceId: device.id, channel, group });
+      setRadioSaveBaseline(radioSave?.seq ?? -1);
     }
     return problem === null;
   }
@@ -266,6 +269,19 @@ export function NetworkSettingsPanel({
         </p>
       )}
 
+      {radioResult && (
+        <p
+          className={radioResult.outcome === "done" ? "credentials-result credentials-result-ok" : "credentials-error"}
+          role="status"
+          data-testid="configuration-radio-result"
+        >
+          {radioResult.outcome === "done"
+            ? (radioResult.warning ?? `${device.name} now uses channel ${radioResult.channel}, group ${radioResult.group}.`)
+            : radioResult.outcome === "needs-confirm"
+              ? `Radio channel not saved: ${radioResult.channel} belongs to ${radioResult.displaces}. Use Set Radio to move it.`
+              : `Radio channel not saved. ${radioResult.message}`}
+        </p>
+      )}
       {provisionResult && (
         <p
           className={provisionResult.ok ? "credentials-result credentials-result-ok" : "credentials-error"}

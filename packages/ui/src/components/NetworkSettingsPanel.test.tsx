@@ -248,20 +248,20 @@ describe("NetworkSettingsPanel", () => {
     expect(sent(socket).at(-1)).toEqual({ type: "send-command", linkId: "usb-ROBOT-A", verb: "RUN", fields: ["_reboot"] });
   });
 
-  it("Save sends set-radio-override when the draft differs from the device's address, and not when it is unchanged", () => {
+  it("Save writes the radio address to the robot when the draft differs from the device's address, and not when it is unchanged", () => {
     const { el, socket } = mountPanel();
     click(el, "configuration-save");
-    expect(sent(socket).some((m) => (m as { type: string }).type === "set-radio-override")).toBe(false);
+    expect(sent(socket).some((m) => (m as { type: string }).type === "radio-save")).toBe(false);
     type(el, '[data-testid="configuration-radio-channel"]', "55");
     click(el, "configuration-save");
-    expect(sent(socket).at(-1)).toEqual({ type: "set-radio-override", deviceId: 1198504156, channel: 55, group: 3 });
+    expect(sent(socket).at(-1)).toEqual({ type: "radio-save", deviceId: 1198504156, channel: 55, group: 3 });
   });
 
   it("Save does not send an invalid radio address", () => {
     const { el, socket } = mountPanel();
     type(el, '[data-testid="configuration-radio-channel"]', "200");
     click(el, "configuration-save");
-    expect(sent(socket).some((m) => (m as { type: string }).type === "set-radio-override")).toBe(false);
+    expect(sent(socket).some((m) => (m as { type: string }).type === "radio-save")).toBe(false);
   });
 
   it("re-syncs the draft and reports the address when the device's radio changes", () => {

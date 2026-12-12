@@ -1108,3 +1108,80 @@ describe("createRelayBridger().bridge() -- sweep takeover (ticket 016-004, SUC-0
     store.close();
   }, 10_000);
 });
+
+// ---------------------------------------------------------------------
+// A named robot's alternative addresses: one link, tried in turn.
+// ---------------------------------------------------------------------
+
+describe("createRelayBridger().bridge() -- a named robot with several addresses", () => {
+  const LINK = "radio-robot-via-relay";
+  const robotName = deviceIdToName(ROBOT_SERIAL);
+
+  function named(answers: readonly boolean[], expected = robotName) {
+    const store = freshStore();
+    const relayLinkId = "usb-RELAY-NAMED";
+    seedRelay(store, relayLinkId, null);
+    const dial = [
+      { channel: 72, group: 179, from: "robot" },
+      { channel: 52, group: 179, from: "name" },
+    ].slice(0, answers.length);
+    store.upsertLink({ id: LINK, transport: "radio", address: { relayLinkId, channel: 72, group: 179, robotName: expected, dial }, at: 1 });
+    const state = new RelayPlaneState();
+    let attempts = 0;
+    const createSerialStream = () => new RelayPlaneByteStream(state, answers[attempts++] ?? false);
+    const bridger = createRelayBridger(store, { createSerialStream, scheduler: realScheduler, now: () => NOW }, FAST_OPTIONS);
+    const row = store.reconcilerRows().links.find((l) => l.id === LINK)!;
+    const run = () =>
+      bridger.bridge(toBridgeRequest({ id: LINK, transport: "radio", address: row.address, deviceId: null }), new AbortController().signal);
+    return { store, run, attempts: () => attempts, link: () => store.projectionRows().links.find((l) => l.id === LINK)! };
+  }
+
+  it("falls back to the next address and records the one that answered", async () => {
+    const t = named([false, true]);
+    const session = await t.run();
+    expect(session.linkId).toBe(LINK);
+    expect(t.link().address).toEqual({ relayLinkId: "usb-RELAY-NAMED", channel: 52, group: 179 });
+    const device = t.store.projectionRows().devices.find((d) => d.id === ROBOT_SERIAL);
+    expect([device?.radioChannel, device?.radioGroup, device?.radioSource]).toEqual([52, 179, "robot"]);
+    t.store.close();
+  }, 10_000);
+
+  it("names every address tried when none answers", async () => {
+    const t = named([false, false]);
+    await expect(t.run()).rejects.toThrow();
+    expect(t.link().state).toBe("failed");
+    expect(t.link().stateReason).toContain(
+      `${robotName} didn't answer on channel 72 group 179 (what the robot last reported) or 52 group 179 (from its name)`,
+    );
+    t.store.close();
+  }, 10_000);
+
+  it("refuses another robot answering on the channel, and says which", async () => {
+    const t = named([true], "zozut");
+    await expect(t.run()).rejects.toThrow();
+    expect(t.link().stateReason).toContain(`${robotName} answered on channel 72`);
+    t.store.close();
+  }, 10_000);
+
+  it("blames the radio bridge, and tries no other channel, when the bridge is in use", async () => {
+    const t = named([true, true]);
+    const store = t.store;
+    let opens = 0;
+    const createSerialStream = () => {
+      opens++;
+      const stream = new RelayPlaneByteStream(new RelayPlaneState(), true);
+      stream.open = async () => {
+        throw new Error("in use by gala");
+      };
+      return stream;
+    };
+    const bridger = createRelayBridger(store, { createSerialStream, scheduler: realScheduler, now: () => NOW }, FAST_OPTIONS);
+    const row = store.reconcilerRows().links.find((l) => l.id === LINK)!;
+    await expect(
+      bridger.bridge(toBridgeRequest({ id: LINK, transport: "radio", address: row.address, deviceId: null }), new AbortController().signal),
+    ).rejects.toThrow();
+    expect(opens).toBe(1);
+    expect(t.link().stateReason).toMatch(/radio bridge.* is in use by gala/);
+    store.close();
+  }, 10_000);
+});

@@ -1,18 +1,16 @@
 /**
  * RadioAddressDialog.tsx — the header's "Radio" button. Channel and Group
  * sit on one row; "Select a free channel" fills them from the registry's
- * channel map; Save sends `radio-save`, and the host reserves the channel,
- * writes it to the robot when it can, and falls back to the console's own
- * address for the robot when it cannot. The dialog reports which of those
- * happened. The host also records the console-side override itself, so this
- * component never sends `set-radio-override` except for "Revert to derived".
+ * channel map; Save sends `radio-save`, and the host reserves the channel and
+ * writes it to the robot over USB, or says why it cannot. The robot holds
+ * the address, so nothing is saved on this computer alone.
  * A stored-address mismatch is kept in the WS store, so the trigger shows a
  * marker even while the dialog is closed.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { nameToRadioAddress } from "@robot-console/protocol";
 import type { RadioSourceWire } from "@robot-console/host/src/wsMessages.js";
-import type { AssignResult, AssignStep, ConsoleOnlyReason } from "@robot-console/host/src/radio/radioWire.js";
+import type { AssignResult, AssignStep } from "@robot-console/host/src/radio/radioWire.js";
 import { useRadioDevice, useRadioMap, useWsActions } from "../ws/WsProvider";
 import { validateRadioOverrideInput } from "../lib/radioAddress";
 import { Modal } from "./Modal";
@@ -40,16 +38,6 @@ const STEP_TEXT: Record<AssignStep, string> = {
   verifying: "Checking that the robot took it...",
 };
 
-const CONSOLE_ONLY_TEXT: Record<ConsoleOnlyReason, string> = {
-  "not-writable": "The robot is not connected over USB to this computer.",
-  "old-firmware": "The robot's firmware has no stored radio setting. It needs newer firmware.",
-  "not-owner": "The robot is attached to another computer.",
-  "no-channel-map": "The registry has no channel map.",
-  "no-registry": "No channel registry is connected.",
-};
-
-export const CONSOLE_ONLY_LABEL = "console only: the robot itself is unchanged";
-
 function ResultView({
   name,
   result,
@@ -76,18 +64,6 @@ function ResultView({
               {result.warning}
             </p>
           )}
-        </div>
-      );
-    case "console-only":
-      return (
-        <div className="credentials-result credentials-result-ok" role="status" data-testid="radio-result-console-only">
-          <p>
-            <strong data-testid="radio-console-only-label">{CONSOLE_ONLY_LABEL}</strong>
-          </p>
-          <p>{CONSOLE_ONLY_TEXT[result.reason]}</p>
-          <p>
-            The console will use channel {result.channel}, group {result.group} for {name}.
-          </p>
         </div>
       );
     case "refused": {
@@ -129,7 +105,9 @@ function ResultView({
     case "failed":
       return (
         <p className="credentials-error" role="alert" data-testid="radio-result-failed">
-          The write did not take, so the channel was released and nothing changed. {result.message}
+          {result.stage === "check"
+            ? `Not saved. ${result.message}`
+            : `The write did not take, so the channel was released and nothing changed. ${result.message}`}
         </p>
       );
   }
@@ -186,6 +164,14 @@ export function RadioAddressDialog({ deviceId, name, radio, triggerClassName = "
       send({ type: "radio-map-get" });
     }
   }, [open, radioMap, send]);
+
+  // The map has heard the robot off its reserved channel: ask what it holds.
+  const heardElsewhere = radioMap?.robots.find((robot) => robot.name === name)?.mismatch === true;
+  useEffect(() => {
+    if (open && heardElsewhere) {
+      send({ type: "radio-verify", deviceId });
+    }
+  }, [open, heardElsewhere, deviceId, send]);
 
   const free = radioState?.free;
   useEffect(() => {
@@ -354,8 +340,8 @@ export function RadioAddressDialog({ deviceId, name, radio, triggerClassName = "
             )}
             {mismatchView()}
             <p className="credentials-note">
-              The console uses this address for {name} when connecting through a relay. Save also writes it to the
-              robot when the robot is connected over USB to this computer. The name-derived default is{" "}
+              Save writes this address to {name}, which must be connected by USB, and restarts it. The default
+              from its name is{" "}
               {derived.channel}/{derived.group}.
             </p>
             {error && (

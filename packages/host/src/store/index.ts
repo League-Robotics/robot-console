@@ -147,7 +147,7 @@ export class DeviceNameMismatchError extends Error {
  * with an odd role. See `protocol/src/deviceType.ts`'s `JOYSTICK_ROLES`
  * for the banner it announces. */
 export type DeviceKind = "robot" | "relay" | "joystick";
-export type RadioSource = "override" | "registry" | null;
+export type RadioSource = "robot" | "override" | "registry" | null;
 export type Transport = "usb" | "wifi" | "radio" | "mbrelay" | "mbserial" | "mbregistry";
 export type LinkState =
   | "discovered"
@@ -901,6 +901,27 @@ export class Store {
         this.db
           .prepare("UPDATE devices SET radio_channel = ?, radio_group = ?, radio_source = 'override' WHERE id = ?")
           .run(channel, group, id);
+      },
+    );
+  }
+
+  /** Records a radio address learned from the robot itself (`"robot"`) or
+   * from the fleet's channel map (`"registry"`), replacing whatever was
+   * there. Called on every STATUS reply, so it writes only on a change. */
+  learnRadioAddress(id: number, channel: number, group: number, source: "robot" | "registry"): void {
+    const row = this.db.prepare("SELECT radio_channel, radio_group, radio_source FROM devices WHERE id = ?").get(id) as
+      | { radio_channel: number | null; radio_group: number | null; radio_source: RadioSource }
+      | undefined;
+    if (!row || (row.radio_channel === channel && row.radio_group === group && row.radio_source === source)) {
+      return;
+    }
+    this.withChange(
+      "devices",
+      () => String(id),
+      () => {
+        this.db
+          .prepare("UPDATE devices SET radio_channel = ?, radio_group = ?, radio_source = ? WHERE id = ?")
+          .run(channel, group, source, id);
       },
     );
   }

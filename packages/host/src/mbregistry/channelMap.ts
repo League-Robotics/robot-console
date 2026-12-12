@@ -51,6 +51,10 @@ export interface MapRow {
   seen_channel: number | null;
   version_ts: number;
   version_host: string;
+  /** Reserved and last-heard radio groups; absent from a registry too old
+   * to keep them, null when the writer did not say. */
+  radio_group?: number | null;
+  seen_group?: number | null;
 }
 
 export interface MapListRow extends MapRow {
@@ -106,13 +110,14 @@ export async function mapFree(client: MapCaller): Promise<number[]> {
   return (await client.call({ op: "map_free" })).channels as number[];
 }
 
-export async function mapSeen(client: MapCaller, name: string, channel: number): Promise<MapRow> {
-  return (await client.call({ op: "map_seen", name, channel })).row as MapRow;
+export async function mapSeen(client: MapCaller, name: string, channel: number, group: number): Promise<MapRow> {
+  return (await client.call({ op: "map_seen", name, channel, group })).row as MapRow;
 }
 
-export async function mapReserve(client: MapCaller, name: string, channel?: number): Promise<Reservation> {
+export async function mapReserve(client: MapCaller, name: string, channel?: number, group?: number): Promise<Reservation> {
   const op: Record<string, unknown> = { op: "map_reserve", name };
   if (channel !== undefined) op.channel = channel;
+  if (group !== undefined) op.group = group;
   const r = await client.call(op);
   return {
     claimId: r.claim_id as string,

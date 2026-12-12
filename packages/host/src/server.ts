@@ -125,6 +125,8 @@ import type { FreeChannel, RadioVerifyStatus } from "./radio/radioWire.js";
 import { assignRadio, freeChannels, radioGroupForName } from "./radio/assign.js";
 import { isMapUnavailable } from "./mbregistry/channelMap.js";
 import { reservedChannel, verifyRadio } from "./radio/verify.js";
+import { isFriendlyName, nameToRadioAddress } from "@robot-console/protocol";
+import type { RadioHint } from "./radio/dialAddresses.js";
 import { createMapHub, type MapHub } from "./radio/mapHub.js";
 import { createHostSurvey, surveyRelayProblem } from "./radio/surveyHost.js";
 import type { Survey } from "./radio/survey.js";
@@ -353,6 +355,7 @@ export interface StartServerOptions {
  * has finished composing every one of its own closure variables. */
 export interface MountRoutesExtra {
   readonly startFlash: StartFlashFn;
+  readonly radioHint: (name: string) => RadioHint | undefined;
   readonly enumerateDaplinkDevices: DaplinkDeviceLister;
 }
 
@@ -807,7 +810,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   // scope (hoisted -- see {@link MountRoutesExtra}'s own doc comment for
   // why passing its reference here, before its literal source position,
   // is safe).
-  const app = buildApp(staticDir, getBoundPort, options.mountRoutes, { startFlash, enumerateDaplinkDevices: enumerateDaplinkDevicesFn });
+  const app = buildApp(staticDir, getBoundPort, options.mountRoutes, { startFlash, radioHint, enumerateDaplinkDevices: enumerateDaplinkDevicesFn });
   const httpServer = createServer(app);
   const createWebSocketServer =
     options.createWebSocketServer ?? ((server, maxPayload) => new WebSocketServer({ server, maxPayload }));
@@ -1004,7 +1007,43 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       void mapHub?.refreshScores().catch(() => {});
     }
   });
-  const unsubscribeMapHub = mapHub?.onChange(() => broadcast(radioMapMessage()));
+  function radioHint(name: string): RadioHint | undefined {
+    return mapHub?.hints().get(name);
+  }
+
+  /** Takes each known robot's channel from the fleet's map, so a robot read
+   * by another computer shows and dials the same channel here. A robot on a
+   * direct link is left alone: it reports its own. */
+  function adoptMapChannels(): void {
+    const hints = mapHub?.hints();
+    if (hints === undefined || hints.size === 0) {
+      return;
+    }
+    for (const device of store.projectionRows().devices) {
+      const hint = hints.get(device.name);
+      const known = hint?.seen ?? hint?.reserved;
+      if (!known || device.kind !== "robot" || !isFriendlyName(device.name)) {
+        continue;
+      }
+      const derived = nameToRadioAddress(device.name);
+      const current = { channel: device.radioChannel ?? derived.channel, group: device.radioGroup ?? derived.group };
+      const { channel } = known;
+      const group = known.group ?? (channel === current.channel ? current.group : derived.group);
+      if (channel === current.channel && group === current.group) {
+        continue;
+      }
+      const session = sessionForDevice(device.id);
+      if (session !== undefined && session.transport !== "radio" && session.transport !== "mbrelay") {
+        continue;
+      }
+      store.learnRadioAddress(device.id, channel, group, "registry");
+    }
+  }
+
+  const unsubscribeMapHub = mapHub?.onChange(() => {
+    adoptMapChannels();
+    broadcast(radioMapMessage());
+  });
 
   // -----------------------------------------------------------------
   // Flash orchestration (module doc comment's own section)
@@ -1371,7 +1410,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
         : "name" in message
           ? { relayLinkId: message.relayLinkId, name: message.name }
           : { relayLinkId: message.relayLinkId, channel: message.channel, group: message.group };
-    const { linkId, refusedReason } = await openSession({ store, reconciler: runtime.reconciler }, params);
+    const { linkId, refusedReason } = await openSession({ store, reconciler: runtime.reconciler, radioHint }, params);
     if (refusedReason !== undefined) {
       sendNotice(linkId, "warn", `connect refused: ${refusedReason}`);
     }
@@ -1490,7 +1529,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
           client: mbregistryClient,
           findSession: sessionForDevice,
           deviceName: deviceNameOf,
-          recordOverride: (id, channel, group) => store.setRadioOverride(id, channel, group),
+          recordRadio: (id, channel, group) => store.learnRadioAddress(id, channel, group, "robot"),
           reopen: reopenedSession,
           onProgress: (step) => reply({ type: "radio-save-state", deviceId, state: "running", step }),
         },

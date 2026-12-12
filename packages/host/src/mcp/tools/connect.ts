@@ -103,6 +103,7 @@ import {
   sendCommandWithReply,
   findLinkStateReason,
   type OpenSessionParams,
+  type SessionOpsDeps,
   type SessionOpsReconciler,
   type SessionOpsSessions,
   type SessionOpsStore,
@@ -125,6 +126,7 @@ export interface ConnectToolsReconciler extends SessionOpsReconciler {
 export interface ConnectToolsDeps {
   readonly store: ConnectToolsStore;
   readonly reconciler: ConnectToolsReconciler;
+  readonly radioHint?: SessionOpsDeps["radioHint"];
 }
 
 /** See the module doc comment's "Gated motion verbs" section. */
@@ -245,7 +247,7 @@ export function registerConnectTools(server: McpServer, deps: ConnectToolsDeps):
         return jsonResult({ error: parsed.message }, true);
       }
       const caller = callerNameFrom(server);
-      const result = await openSession({ store: deps.store, reconciler: deps.reconciler }, parsed.params, { origin: "mcp", caller });
+      const result = await openSession(deps, parsed.params, { origin: "mcp", caller });
       if (result.refusedReason !== undefined) {
         return jsonResult({ error: `could not open a session on "${result.linkId}": ${result.refusedReason}` }, true);
       }

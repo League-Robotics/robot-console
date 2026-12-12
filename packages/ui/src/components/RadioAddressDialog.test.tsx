@@ -241,7 +241,7 @@ describe("RadioAddressDialog", () => {
       expect(text(el, "radio-free-unavailable")).toContain("no channel map");
     });
 
-    it("shows save progress, then a done result with no console-only label", () => {
+    it("shows save progress, then a done result", () => {
       const { el, socket } = mountDialog();
       open(el);
       click(el, "radio-save");
@@ -252,16 +252,14 @@ describe("RadioAddressDialog", () => {
       expect(text(el, "radio-result-done")).toContain("now uses channel 61, group 77");
       expect(text(el, "radio-result-done")).toContain("wolf was moved");
       expect(text(el, "radio-result-warning")).toContain("old group");
-      expect(el.querySelector('[data-testid="radio-console-only-label"]')).toBeNull();
     });
 
-    it("labels a console-only save and does not send a second override", () => {
+    it("says why nothing was saved when the robot is not on USB", () => {
       const { el, socket } = mountDialog();
       open(el);
       click(el, "radio-save");
-      saveState(socket, { outcome: "console-only", reason: "not-writable", channel: 12, group: 3, message: "x" });
-      expect(text(el, "radio-console-only-label")).toBe("console only: the robot itself is unchanged");
-      expect(text(el, "radio-result-console-only")).toContain("not connected over USB");
+      saveState(socket, { outcome: "failed", stage: "check", code: null, message: "Plug the robot in by USB" });
+      expect(text(el, "radio-result-failed")).toContain("Not saved. Plug the robot in by USB");
       expect(sent(socket).map((m: any) => m.type)).toEqual(["radio-save"]);
     });
 

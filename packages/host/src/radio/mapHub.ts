@@ -5,6 +5,7 @@ import {
   mapList,
   type MapListRow,
 } from "../mbregistry/channelMap.js";
+import type { RadioHint } from "./dialAddresses.js";
 import type { ChannelScore, RadioMap, RadioMapRobot } from "./radioWire.js";
 
 export type { RadioMap, RadioMapRobot };
@@ -13,6 +14,8 @@ export interface MapHub {
   start(): void;
   stop(): void;
   get(): RadioMap;
+  /** Last-heard and reserved addresses of every robot the map knows. */
+  hints(): ReadonlyMap<string, RadioHint>;
   refresh(): Promise<void>;
   refreshScores(): Promise<void>;
   onChange(listener: (map: RadioMap) => void): () => void;
@@ -68,6 +71,17 @@ export function createMapHub(deps: MapHubDeps): MapHub {
     }
     robots.sort((a, b) => a.name.localeCompare(b.name));
     return { available, networkMac, scores: scores.map((s) => ({ ...s })), robots };
+  }
+
+  function hints(): ReadonlyMap<string, RadioHint> {
+    const found = new Map<string, RadioHint>();
+    for (const row of rows.values()) {
+      found.set(row.name, {
+        seen: row.seen_channel === null ? null : { channel: row.seen_channel, group: row.seen_group ?? null },
+        reserved: row.kind === "reserved" && row.channel !== null ? { channel: row.channel, group: row.radio_group ?? null } : null,
+      });
+    }
+    return found;
   }
 
   function notify(): void {
@@ -133,6 +147,8 @@ export function createMapHub(deps: MapHubDeps): MapHub {
       seen_channel: (event.seen_channel as number | null | undefined) ?? previous?.seen_channel ?? null,
       version_ts: (event.version_ts as number | undefined) ?? previous?.version_ts ?? 0,
       version_host: (event.version_host as string | undefined) ?? previous?.version_host ?? event.host,
+      radio_group: (event.radio_group as number | null | undefined) ?? null,
+      seen_group: (event.seen_group as number | null | undefined) ?? null,
       conflict: event.conflict === true,
       mismatch: event.mismatch === true,
     };
@@ -186,6 +202,7 @@ export function createMapHub(deps: MapHubDeps): MapHub {
       stopped = true;
     },
     get,
+    hints,
     refresh,
     refreshScores,
     onChange(listener) {

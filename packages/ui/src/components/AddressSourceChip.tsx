@@ -54,6 +54,8 @@ export interface AddressSourceChipProps {
  * ticket's own acceptance criterion). */
 function sourceText(source: RadioSourceWire): string {
   switch (source) {
+    case "robot":
+      return "reported by the robot";
     case "override":
       return "set for this device";
     case "registry":

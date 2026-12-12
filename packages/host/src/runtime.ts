@@ -123,6 +123,7 @@ import {
   type FirmwareWatcherOptions,
 } from "./watchers/firmwareWatcher.js";
 import { createBonjourBackend as defaultCreateBonjourBackend, type MdnsBackend } from "./discovery/mdnsDiscovery.js";
+import { deviceIdToName } from "@robot-console/protocol";
 import { createSeenReporter } from "./radio/seenReporter.js";
 import { createConnector as defaultCreateConnector, type ConnectorDeps, type ConnectorOptions } from "./connect/connector.js";
 import {
@@ -490,8 +491,16 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     options.firmwareWatcherOptions,
   );
 
+  const onRobotSeen = mbregistryClient
+    ? createSeenReporter({ client: mbregistryClient }).seen
+    : undefined;
+
   const statusPolling = createStatusPollControl();
   const harvester = createHarvesterFn(store, {
+    onRobotRadio: (session, channel, group) => {
+      store.learnRadioAddress(session.deviceId, channel, group, "robot");
+      onRobotSeen?.(session.simulatedName ?? deviceIdToName(session.deviceId), channel, group);
+    },
     ...options.harvesterDeps,
     statusPolling,
     onTelemetry: (linkId, event) => {
@@ -550,10 +559,6 @@ export async function startRuntime(options: StartRuntimeOptions = {}): Promise<R
     },
     options.connectorOptions,
   );
-
-  const onRobotSeen = mbregistryClient
-    ? createSeenReporter({ client: mbregistryClient }).seen
-    : undefined;
 
   const bridger = createRelayBridgerFn(
     store,

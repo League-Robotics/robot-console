@@ -126,7 +126,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { registerInspectTools, type InspectStore } from "./tools/inspect.js";
-import { registerConnectTools, type ConnectToolsReconciler, type ConnectToolsStore } from "./tools/connect.js";
+import { registerConnectTools, type ConnectToolsDeps, type ConnectToolsReconciler, type ConnectToolsStore } from "./tools/connect.js";
 import { registerDriveTools } from "./tools/drive.js";
 import { registerFlashTools } from "./tools/flash.js";
 import type { AgentActionLogStore } from "./agentActionLog.js";
@@ -194,6 +194,8 @@ function sessionIdOf(transport: McpTransportLike): string | undefined {
 export interface McpDeps {
   readonly store: InspectStore & ConnectToolsStore & AgentActionLogStore;
   readonly reconciler: ConnectToolsReconciler;
+  /** The channel map lookup `server.ts` dials named robots with. */
+  readonly radioHint?: ConnectToolsDeps["radioHint"];
   /** The exact `startFlash` `server.ts`'s own `flash-start` WS handler
    * calls -- see `server.ts`'s `MountRoutesExtra`/`StartFlashFn` doc
    * comments. */

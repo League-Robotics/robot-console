@@ -178,6 +178,23 @@ describe("createHarvester -- status/funcs/thdr+t", () => {
     expect(parsed.active).toBe(true);
   });
 
+  it("hands on the radio address in a status reply, only while the radio is on and the link is direct", async () => {
+    const store = seededStore();
+    const heard: number[][] = [];
+    const harvester = createHarvester(store, { statusPollIntervalMs: 0, onRobotRadio: (_session, channel, group) => heard.push([channel, group]) });
+    const direct = await connectedLink();
+    harvester.attach(session(direct.link));
+    direct.stream.emitData("status flags=01 radio=1 channel=72 group=180\n");
+    direct.stream.emitData("status flags=01 radio=0 channel=40 group=180\n");
+    direct.stream.emitData("status flags=01 radio=1 channel=99 group=180\n");
+    direct.stream.emitData("status flags=01\n");
+    const bridged = await connectedLink();
+    harvester.attach({ ...session(bridged.link), transport: "radio" });
+    bridged.stream.emitData("status flags=01 radio=1 channel=41 group=180\n");
+    await flush();
+    expect(heard).toEqual([[72, 180]]);
+  });
+
   it("estop flips robotStatus.estopped immediately, ahead of the next status poll", async () => {
     const store = seededStore();
     const { link, stream } = await connectedLink();

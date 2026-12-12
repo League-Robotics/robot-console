@@ -27,30 +27,30 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 describe("createSeenReporter", () => {
   it("sends map_seen on the first sighting", async () => {
     const { reporter, calls } = setup();
-    reporter.seen("tigez", 40);
+    reporter.seen("tigez", 40, 179);
     await flush();
-    expect(calls).toEqual([{ op: "map_seen", name: "tigez", channel: 40 }]);
+    expect(calls).toEqual([{ op: "map_seen", name: "tigez", channel: 40, group: 179 }]);
   });
 
   it("sends nothing for repeats inside 60 s, then again after", async () => {
     const { reporter, calls, advance } = setup();
-    reporter.seen("tigez", 40);
+    reporter.seen("tigez", 40, 179);
     for (let i = 0; i < 20; i += 1) {
       advance(2000);
-      reporter.seen("tigez", 40);
+      reporter.seen("tigez", 40, 179);
     }
     expect(calls).toHaveLength(1);
     advance(30_000);
-    reporter.seen("tigez", 40);
+    reporter.seen("tigez", 40, 179);
     await flush();
     expect(calls).toHaveLength(2);
   });
 
   it("reports a new channel for the same robot, and another robot, immediately", async () => {
     const { reporter, calls } = setup();
-    reporter.seen("tigez", 40);
-    reporter.seen("tigez", 41);
-    reporter.seen("zetuv", 40);
+    reporter.seen("tigez", 40, 179);
+    reporter.seen("tigez", 41, 179);
+    reporter.seen("zetuv", 40, 179);
     await flush();
     expect(calls.map((c) => `${String(c.name)}:${String(c.channel)}`)).toEqual(["tigez:40", "tigez:41", "zetuv:40"]);
   });
@@ -59,10 +59,10 @@ describe("createSeenReporter", () => {
     const { reporter, calls, errors, advance } = setup(() => {
       throw new MbregistryError("no_channel_map", "no_channel_map", {});
     });
-    reporter.seen("tigez", 40);
+    reporter.seen("tigez", 40, 179);
     await flush();
     advance(2000);
-    reporter.seen("tigez", 40);
+    reporter.seen("tigez", 40, 179);
     await flush();
     expect(calls).toHaveLength(1);
     expect(errors).toEqual([]);
@@ -72,7 +72,7 @@ describe("createSeenReporter", () => {
     const { reporter, errors } = setup(() => {
       throw new Error("boom");
     });
-    reporter.seen("tigez", 40);
+    reporter.seen("tigez", 40, 179);
     await flush();
     expect(errors).toHaveLength(1);
   });

@@ -50,7 +50,7 @@ function setup(robot: FakeRobotRadioOptions = {}, overrides: Partial<AssignDeps>
     client: registry.client,
     findSession: () => fake.session,
     deviceName: () => "tigez",
-    recordOverride: (id, ch, grp) => events.push(`override ${id} ${ch} ${grp}`),
+    recordRadio: (id, ch, grp) => events.push(`radio ${id} ${ch} ${grp}`),
     onProgress: (step) => steps.push(step),
     reopen: async () => fake.session,
     ...overrides,
@@ -58,50 +58,59 @@ function setup(robot: FakeRobotRadioOptions = {}, overrides: Partial<AssignDeps>
   return { fake, registry, events, steps, deps };
 }
 
-const request = { deviceId: 7, channel: 40, group: 30 };
+const request = { deviceId: 7, channel: 40, group: 179 };
 
 describe("assignRadio", () => {
-  it("reserves, writes, commits, stores the override, reboots and verifies in order", async () => {
+  it("reserves, writes, commits, records the address, reboots and verifies in order", async () => {
     const t = setup();
     const result = await assignRadio(request, t.deps);
-    expect(result).toEqual({ outcome: "done", channel: 40, group: 30, displaces: null, warning: null });
+    expect(result).toEqual({ outcome: "done", channel: 40, group: 179, displaces: null, warning: null });
     expect(t.registry.ops()).toEqual(["map_reserve", "map_commit"]);
-    expect(t.registry.calls[0]).toMatchObject({ name: "tigez", channel: 40 });
-    expect(t.fake.stored()).toEqual({ ch: 40, grp: 30 });
+    expect(t.registry.calls[0]).toMatchObject({ name: "tigez", channel: 40, group: 179 });
+    expect(t.fake.stored()).toEqual({ ch: 40, grp: 179 });
     expect(t.fake.rebooted()).toBe(1);
     expect(t.fake.sent.map((l) => l.split(" ")[1])).toEqual(["_radioshow", "_radioset", "_reboot", "_radioshow"]);
-    expect(t.events).toEqual(["override 7 40 30"]);
+    expect(t.events).toEqual(["radio 7 40 179"]);
     expect(t.steps).toEqual(["checking", "reserving", "writing", "committing", "rebooting", "verifying"]);
   });
 
-  it("is console-only with no reserve when no session is open or the link is remote", async () => {
+  it("saves nothing and says to plug in when there is no USB session", async () => {
     const none = setup({}, { findSession: () => undefined });
-    expect(await assignRadio(request, none.deps)).toMatchObject({ outcome: "console-only", reason: "not-writable" });
-    expect(none.registry.calls).toEqual([]);
-    expect(none.events).toEqual(["override 7 40 30"]);
-
+    expect(await assignRadio(request, none.deps)).toMatchObject({ outcome: "failed", stage: "check", message: expect.stringMatching(/USB/) });
     const wifi = setup();
     const remote = { ...wifi.fake.session, transport: "wifi" } as ConnectedSession;
-    const result = await assignRadio(request, { ...wifi.deps, findSession: () => remote });
-    expect(result).toMatchObject({ outcome: "console-only", reason: "not-writable" });
-    expect(wifi.registry.calls).toEqual([]);
+    expect(await assignRadio(request, { ...wifi.deps, findSession: () => remote })).toMatchObject({ outcome: "failed", stage: "check" });
+    for (const t of [none, wifi]) {
+      expect(t.registry.calls).toEqual([]);
+      expect(t.events).toEqual([]);
+    }
   });
 
-  it("is console-only with no reserve on old firmware", async () => {
+  it("saves nothing on firmware that cannot store a channel", async () => {
     const t = setup({ mode: "silent" });
-    expect(await assignRadio(request, t.deps)).toMatchObject({ outcome: "console-only", reason: "old-firmware" });
+    expect(await assignRadio(request, t.deps)).toMatchObject({ outcome: "failed", stage: "check", message: expect.stringMatching(/firmware/) });
     expect(t.registry.calls).toEqual([]);
-    expect(t.events).toEqual(["override 7 40 30"]);
+    expect(t.events).toEqual([]);
   });
 
-  it("is console-only when the registry says not_owner or has no channel map", async () => {
-    const owner = setup({}, {}, { map_reserve: refuse("not_owner") });
-    expect(await assignRadio(request, owner.deps)).toMatchObject({ outcome: "console-only", reason: "not-owner" });
-    expect(owner.fake.stored()).toBeNull();
-    const noMap = setup({}, {}, { map_reserve: refuse("no_channel_map") });
-    expect(await assignRadio(request, noMap.deps)).toMatchObject({ outcome: "console-only", reason: "no-channel-map" });
-    const noClient = setup({}, { client: undefined });
-    expect(await assignRadio(request, noClient.deps)).toMatchObject({ outcome: "console-only", reason: "no-registry" });
+  it("writes nothing when the robot's program already sets its own channel", async () => {
+    const t = setup({ src: "program" });
+    expect(await assignRadio(request, t.deps)).toMatchObject({ outcome: "failed", stage: "check", message: expect.stringMatching(/program/) });
+    expect(t.registry.calls).toEqual([]);
+    expect(t.fake.stored()).toBeNull();
+  });
+
+  it("still writes the robot, with a warning, when the channel cannot be reserved", async () => {
+    const cases = [
+      setup({}, {}, { map_reserve: refuse("not_owner") }),
+      setup({}, {}, { map_reserve: refuse("no_channel_map") }),
+      setup({}, { client: undefined }),
+    ];
+    for (const t of cases) {
+      expect(await assignRadio(request, t.deps)).toMatchObject({ outcome: "done", warning: expect.stringMatching(/reserved/) });
+      expect(t.fake.stored()).toEqual({ ch: 40, grp: 179 });
+      expect(t.registry.ops()).not.toContain("map_commit");
+    }
   });
 
   it("refuses a held channel with the holder and the next free channel, writing nothing", async () => {
@@ -157,7 +166,7 @@ describe("assignRadio", () => {
     const t = setup();
     const original = t.fake.session.link.sendCommand;
     (t.fake.session.link as { sendCommand: typeof original }).sendCommand = (verb, fields) =>
-      original(verb, fields[0] === "_radioset" ? ["_radioset", 41, 30] : fields);
+      original(verb, fields[0] === "_radioset" ? ["_radioset", 41, 179] : fields);
     const result = await assignRadio(request, t.deps);
     expect(result).toMatchObject({ outcome: "failed", stage: "read-back" });
     expect(t.registry.ops()).toEqual(["map_reserve", "map_release"]);

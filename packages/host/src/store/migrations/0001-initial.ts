@@ -21,7 +21,7 @@ CREATE TABLE devices (
   program       TEXT, version TEXT,    -- from the ID reply; 'calibration' is derived
   usb_serial    TEXT,                  -- KL27 interface-chip serial; display hint only
   radio_channel INTEGER, radio_group INTEGER,
-  radio_source  TEXT,                  -- 'override' | 'registry' | NULL (derived default)
+  radio_source  TEXT,                  -- 'robot' | 'override' | 'registry' | NULL (derived default)
   owned         INTEGER NOT NULL DEFAULT 0, -- 1 once identified over USB on this host
   first_seen    INTEGER NOT NULL, last_seen INTEGER NOT NULL
 );

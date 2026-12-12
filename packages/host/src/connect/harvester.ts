@@ -67,6 +67,7 @@
 import {
   TelemetryDecoder,
   deviceIdToName,
+  isHardwareRadioPair,
   parseIdReply,
   type AckNackEvent,
   type DecodedLine,
@@ -133,6 +134,9 @@ export interface HarvesterDeps {
   statusPolling?: StatusPollControl;
   /** `thdr`/`t` sink — see the module doc comment. Defaults to a no-op. */
   onTelemetry?: (linkId: string, event: HarvesterTelemetryEvent) => void;
+  /** Called with the radio address a robot reports in a STATUS reply over a
+   * direct (non-radio) link while its radio is on. */
+  onRobotRadio?: (session: ConnectedSession, channel: number, group: number) => void;
   /** Resync-notice sink — see the module doc comment. Defaults to a
    * no-op. */
   onNotice?: (linkId: string, message: string) => void;
@@ -418,6 +422,16 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
         desyncNotified = false;
       }
 
+      function reportRadio(status: RobotStatus): void {
+        const { radio, channel, group } = status.fields;
+        if (overRadio || radio !== "1" || !channel || !group) {
+          return;
+        }
+        if (isHardwareRadioPair(Number(channel), Number(group))) {
+          deps.onRobotRadio?.(session, Number(channel), Number(group));
+        }
+      }
+
       /** Persist the session's own sequencing counters -- part of "Writes
        * `sessions.robot_status`/`functions`/`seq`/`pending`" (this
        * ticket's own Description) -- alongside whatever verb-specific
@@ -486,6 +500,7 @@ export function createHarvester(store: Store, deps: HarvesterDeps = {}): Harvest
         if (decoded.verb === "status") {
           const status = parseStatusReply(decoded.fields, now());
           syncSession({ robotStatus: status });
+          reportRadio(status);
           adoptStatusNext(status);
           return;
         }

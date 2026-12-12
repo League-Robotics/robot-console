@@ -131,8 +131,8 @@ export async function resolveDeviceRadio(
   override: DeviceRadioOverride,
   options: ResolveDeviceRadioOptions = {},
 ): Promise<ResolvedDeviceRadio> {
-  if (override.radioSource === "override" && override.radioChannel !== null && override.radioGroup !== null) {
-    return { channel: override.radioChannel, group: override.radioGroup, source: "override" };
+  if (override.radioSource !== null && override.radioChannel !== null && override.radioGroup !== null) {
+    return { channel: override.radioChannel, group: override.radioGroup, source: override.radioSource };
   }
 
   const resolveRegistry = options.resolveRegistry ?? resolveRobotAddress;

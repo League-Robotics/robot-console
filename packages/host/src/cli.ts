@@ -523,6 +523,7 @@ export async function main(
         startMcpServerFn(app, {
           store: runtime.store,
           reconciler: runtime.reconciler,
+          radioHint: extra.radioHint,
           startFlash: extra.startFlash,
           enumerateDaplinkDevices: extra.enumerateDaplinkDevices,
         });

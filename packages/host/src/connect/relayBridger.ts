@@ -117,6 +117,7 @@
 import {
   classifyBanner,
   deviceIdToName,
+  isFriendlyName,
   nameToRadioAddress,
   type DeviceClassification,
 } from "@robot-console/protocol";
@@ -131,6 +132,7 @@ import { LineReassembler } from "../link/lineStream.js";
 import { DEFAULT_IDENTIFY_BUDGET_MS, DEFAULT_IDENTIFY_SCHEDULE_MS } from "../link/bootWindowIdentify.js";
 import { HID as HidTransport, CortexM } from "../vendor/dapjs/index.js";
 import { HID as NodeHidDevice } from "node-hid";
+import type { DialAddress, DialSource } from "../radio/dialAddresses.js";
 import { resolveDeviceRadio, type DeviceRadioOverride } from "../radioOverride.js";
 import type { ResolvedAddress } from "../mbrelayRegistry.js";
 import {
@@ -178,6 +180,43 @@ export interface RelayBridgeCandidate {
   readonly childLinkId: string;
   readonly channel: number;
   readonly group: number;
+  /** The robot this candidate must turn out to be; any other robot
+   * answering is a failure. Absent for a raw channel/group bridge. */
+  readonly robotName?: string;
+  /** Where the address came from, for the failure message. */
+  readonly from?: DialSource;
+}
+
+/** A failure of the radio bridge itself: no other channel would do better. */
+class BridgeUnavailableError extends Error {}
+
+/** Another robot answered on the channel dialled. */
+class WrongRobotError extends Error {}
+
+const DIAL_SOURCE_TEXT: Record<DialSource, string> = {
+  robot: "what the robot last reported",
+  heard: "where it was last heard",
+  default: "a program's default group",
+  saved: "saved on this computer",
+  reserved: "reserved for it",
+  registry: "from the shared list",
+  last: "last used here",
+  name: "from its name",
+};
+
+/** Why a named robot could not be reached, in words for the person
+ * connecting: every channel tried, and who answered instead if anyone. */
+export function describeDialFailure(name: string, tried: readonly { candidate: RelayBridgeCandidate; error: Error }[]): string {
+  const channels = tried.map(({ candidate }) => {
+    const source = candidate.from ? ` (${DIAL_SOURCE_TEXT[candidate.from]})` : "";
+    return `${candidate.channel} group ${candidate.group}${source}`;
+  });
+  const others = tried.filter(({ error }) => error instanceof WrongRobotError).map(({ error }) => `; ${error.message}`);
+  const known = tried.some(({ candidate }) => candidate.from === "robot");
+  const advice = known
+    ? "Is it switched on and in range?"
+    : "Is it switched on and in range? If so, plug it in by USB once so the console can read its channel and group.";
+  return `relayBridger: ${name} didn't answer on channel ${channels.join(" or ")}${others.join("")}. ${advice}`;
 }
 
 export interface BridgeRequest {
@@ -257,8 +296,8 @@ export interface RelayBridgerDeps {
    * fails exactly as before this ticket. `runtime.ts` always wires the
    * same instance handed to `watchers/relaySweeper.ts`. */
   revocation?: RelayLeaseRevocation;
-  /** Called with a robot's name and radio channel once its session is up. */
-  onRobotSeen?: (name: string, channel: number) => void;
+  /** Called with a robot's name and radio address once its session is up. */
+  onRobotSeen?: (name: string, channel: number, group: number) => void;
 }
 
 export interface RelayBridgerOptions {
@@ -707,6 +746,16 @@ export async function buildDefaultFailoverCandidates(
  */
 export function toBridgeRequest(link: LinkRow): BridgeRequest {
   const address = parseLinkAddress(link.transport, link.address) as RelayAddress;
+  const { robotName, dial } = (typeof link.address === "object" && link.address !== null ? link.address : {}) as {
+    robotName?: string;
+    dial?: readonly DialAddress[];
+  };
+  if (robotName !== undefined && dial !== undefined && dial.length > 0) {
+    return {
+      relayLinkId: address.relayLinkId,
+      candidates: dial.map(({ channel, group, from }) => ({ childLinkId: link.id, channel, group, from, robotName })),
+    };
+  }
   return {
     relayLinkId: address.relayLinkId,
     candidates: [{ childLinkId: link.id, channel: address.channel, group: address.group }],
@@ -859,17 +908,31 @@ export function createRelayBridger(store: Store, deps: RelayBridgerDeps = {}, op
       preamble,
     });
 
-    await lineLink.connect({ timeoutMs: connectTimeoutMs, signal });
+    try {
+      await lineLink.connect({ timeoutMs: connectTimeoutMs, signal });
+    } catch (error) {
+      await lineLink.close().catch(() => {});
+      throw new BridgeUnavailableError(toError(error).message, { cause: error });
+    }
 
     const banner = await identifyWithAbort(lineLink, signal, identifySchedule, scheduler);
     if (!banner) {
-      void lineLink.close();
+      await lineLink.close().catch(() => {});
       throw new Error(`relayBridger: candidate "${candidate.childLinkId}" produced no banner within the identify budget`);
     }
 
     const classification: DeviceClassification = classifyBanner(banner);
     const deviceId = banner.serial;
     const name = deviceIdToName(deviceId);
+    if (
+      candidate.robotName !== undefined &&
+      isFriendlyName(candidate.robotName) &&
+      candidate.robotName !== name &&
+      candidate.robotName !== banner.name
+    ) {
+      await lineLink.close().catch(() => {});
+      throw new WrongRobotError(`${name} answered on channel ${candidate.channel}`);
+    }
     const kind: DeviceKind = classification.type === "relay" ? "relay" : "robot";
     // "usb"/"mbrelay" relayTransport map 1:1 onto "radio"/"mbrelay" child
     // links today (connector.ts's own address-shapes doc comment: "both
@@ -896,6 +959,9 @@ export function createRelayBridger(store: Store, deps: RelayBridgerDeps = {}, op
 
     store.upsertDevice({ id: deviceId, name, kind, role: banner.role, commonName: banner.commonName, at: now() });
     store.upsertLink({ id: candidate.childLinkId, transport: childTransport, address, deviceId, at: now() });
+    if (kind === "robot") {
+      store.learnRadioAddress(deviceId, candidate.channel, candidate.group, "robot");
+    }
     store.openSession(candidate.childLinkId, now());
     store.setLinkState({ id: candidate.childLinkId, state: "connected", at: now() });
 
@@ -907,8 +973,18 @@ export function createRelayBridger(store: Store, deps: RelayBridgerDeps = {}, op
       classification,
     };
     harvester.attach(session);
-    deps.onRobotSeen?.(name, candidate.channel);
+    deps.onRobotSeen?.(name, candidate.channel, candidate.group);
     return session;
+  }
+
+  function describeBridgeFailure(relayLinkId: string, error: Error): string {
+    const { links, devices } = store.projectionRows();
+    const deviceId = links.find((link) => link.id === relayLinkId)?.deviceId;
+    const relayName = devices.find((device) => device.id === deviceId)?.name;
+    const bridge = relayName === undefined ? "the radio bridge" : `the radio bridge ${relayName}`;
+    return /\bin use\b|another app/i.test(error.message)
+      ? `relayBridger: ${bridge} is ${error.message}`
+      : `relayBridger: ${bridge} didn't respond. Unplug it and plug it back in, then try again.`;
   }
 
   /** See the module doc comment's "Sweep takeover" section. Aborts
@@ -951,6 +1027,9 @@ export function createRelayBridger(store: Store, deps: RelayBridgerDeps = {}, op
       const relayTransport = relayLinkTransport(store, request.relayLinkId);
       const firstCandidate = request.candidates[0] as RelayBridgeCandidate;
       const owner = `session:${firstCandidate.childLinkId}`;
+      // A named robot's candidates are one link's alternative addresses, so
+      // that link carries the outcome; default failover tries other robots.
+      const oneLink = request.candidates.every((candidate) => candidate.childLinkId === firstCandidate.childLinkId);
       // An mbrelay pool hands every TCP connection its own relay board, so
       // bridges through one pool never contend for a board and take no
       // lease -- see `reconciler.ts`'s `isRelayPool`. Only a USB radio
@@ -976,13 +1055,14 @@ export function createRelayBridger(store: Store, deps: RelayBridgerDeps = {}, op
         const err = new Error(
           `relayBridger: could not acquire relay_leases for "${request.relayLinkId}" -- held by another owner`,
         );
-        if (request.candidates.length === 1) {
+        if (oneLink) {
           recordFailure(store, firstCandidate.childLinkId, err.message, now(), backoffCapMs);
         }
         throw err;
       }
 
       try {
+        const tried: { candidate: RelayBridgeCandidate; error: Error }[] = [];
         let lastError: Error = new Error(`relayBridger: no candidates given for relay "${request.relayLinkId}"`);
         for (const candidate of request.candidates) {
           if (signal.aborted) {
@@ -992,10 +1072,21 @@ export function createRelayBridger(store: Store, deps: RelayBridgerDeps = {}, op
             return await attemptCandidate(request.relayLinkId, relayTransport, candidate, signal);
           } catch (error) {
             lastError = toError(error);
-            if (request.candidates.length === 1) {
-              recordFailure(store, candidate.childLinkId, lastError.message, now(), backoffCapMs);
+            tried.push({ candidate, error: lastError });
+            if (oneLink && lastError instanceof BridgeUnavailableError) {
+              break;
             }
           }
+        }
+        if (oneLink) {
+          const name = firstCandidate.robotName;
+          const reason =
+            name === undefined
+              ? lastError.message
+              : lastError instanceof BridgeUnavailableError
+                ? describeBridgeFailure(request.relayLinkId, lastError)
+                : describeDialFailure(name, tried);
+          recordFailure(store, firstCandidate.childLinkId, reason, now(), backoffCapMs);
         }
         throw new Error(
           `relayBridger: no candidate identified on relay "${request.relayLinkId}" (${request.candidates.length} tried) -- last error: ${lastError.message}`,

@@ -10,6 +10,7 @@
  * connection. The HTTP layer underneath is real (bound to loopback,
  * closed in `afterEach`), which is what the port-busy test needs.
  */
+import type { RadioHint } from "./radio/dialAddresses.js";
 import { createStatusPollControl } from "./connect/statusPollControl.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -685,7 +686,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
 
     const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
     expect(link).toMatchObject({ transport: "radio" });
-    expect(JSON.parse(link!.address as string)).toEqual({
+    expect(JSON.parse(link!.address as string)).toMatchObject({
       relayLinkId: "usb-RELAY",
       channel: derived.channel,
       group: derived.group,
@@ -706,7 +707,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
     const childLinkId = "radio-ch76-g30-via-usb-RELAY";
     expect(h.runtime.requestOpen).toHaveBeenCalledWith(childLinkId);
     const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
-    expect(JSON.parse(link!.address as string)).toEqual({ relayLinkId: "usb-RELAY", channel: 76, group: 30 });
+    expect(JSON.parse(link!.address as string)).toMatchObject({ relayLinkId: "usb-RELAY", channel: 76, group: 30 });
     const notice = ws.sent.find((m) => m.type === "notice");
     expect(notice).toMatchObject({ type: "notice", level: "warn", linkId: childLinkId });
     expect((notice as { text: string }).text).toMatch(/^connect refused: relay busy/);
@@ -748,7 +749,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
     const childLinkId = "radio-vevov-via-usb-RELAY";
     expect(h.runtime.requestOpen).toHaveBeenCalledWith(childLinkId);
     const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
-    expect(JSON.parse(link!.address as string)).toEqual({ relayLinkId: "usb-RELAY", channel: 41, group: 3 });
+    expect(JSON.parse(link!.address as string)).toMatchObject({ relayLinkId: "usb-RELAY", channel: 41, group: 3 });
   });
 
   it("reuses the same radio link row on a repeat bridge to the same name over the same relay, rather than accumulating a new row per attempt", async () => {
@@ -794,7 +795,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
 
     expect(h.runtime.requestOpen).toHaveBeenCalledWith(childLinkId);
     const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
-    expect(JSON.parse(link!.address as string)).toEqual({
+    expect(JSON.parse(link!.address as string)).toMatchObject({
       relayLinkId: "usb-RELAY",
       channel: sightedChannel,
       group: sightedGroup,
@@ -869,7 +870,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
         const childLinkId = "radio-gopiv-via-usb-RELAY";
         expect(h.runtime.requestOpen).toHaveBeenCalledWith(childLinkId);
         const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
-        expect(JSON.parse(link!.address as string)).toEqual({ relayLinkId: "usb-RELAY", channel: 61, group: 90 });
+        expect(JSON.parse(link!.address as string)).toMatchObject({ relayLinkId: "usb-RELAY", channel: 61, group: 90 });
       } finally {
         await new Promise<void>((resolve) => registryServer.close(() => resolve()));
       }
@@ -903,9 +904,13 @@ describe("server.ts: session-open/session-close dispatch", () => {
         await flush();
 
         const childLinkId = `radio-${overrideDeviceName}-via-usb-RELAY`;
-        const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
+        const link = await vi.waitFor(() => {
+          const found = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
+          expect(found).toBeDefined();
+          return found;
+        });
         // The override (41, 3), not the registry's (61, 90).
-        expect(JSON.parse(link!.address as string)).toEqual({ relayLinkId: "usb-RELAY", channel: 41, group: 3 });
+        expect(JSON.parse(link!.address as string)).toMatchObject({ relayLinkId: "usb-RELAY", channel: 41, group: 3 });
       } finally {
         await new Promise<void>((resolve) => registryServer.close(() => resolve()));
       }
@@ -927,7 +932,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
       const derived = nameToRadioAddress("tigez");
       const childLinkId = "radio-tigez-via-usb-RELAY";
       const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
-      expect(JSON.parse(link!.address as string)).toEqual({ relayLinkId: "usb-RELAY", channel: derived.channel, group: derived.group });
+      expect(JSON.parse(link!.address as string)).toMatchObject({ relayLinkId: "usb-RELAY", channel: derived.channel, group: derived.group });
     });
 
     it("set-radio-override then clear round-trips through a bridged open: override pair, then the derived pair", async () => {
@@ -950,14 +955,14 @@ describe("server.ts: session-open/session-close dispatch", () => {
       await flush();
       send({ type: "session-open", relayLinkId: "usb-RELAY-A", name });
       await flush();
-      expect(bridgedAddress("usb-RELAY-A")).toEqual({ relayLinkId: "usb-RELAY-A", channel: 41, group: 3 });
+      expect(bridgedAddress("usb-RELAY-A")).toMatchObject({ relayLinkId: "usb-RELAY-A", channel: 41, group: 3 });
 
       send({ type: "set-radio-override", deviceId, clear: true });
       await flush();
       send({ type: "session-open", relayLinkId: "usb-RELAY-B", name });
       await flush();
       const derived = nameToRadioAddress(name);
-      expect(bridgedAddress("usb-RELAY-B")).toEqual({ relayLinkId: "usb-RELAY-B", channel: derived.channel, group: derived.group });
+      expect(bridgedAddress("usb-RELAY-B")).toMatchObject({ relayLinkId: "usb-RELAY-B", channel: derived.channel, group: derived.group });
     });
 
     // Stakeholder bench defect (2026-09-14): vevov moved to the 73-channel
@@ -984,7 +989,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
 
         expect(h.runtime.requestOpen).toHaveBeenCalledWith(childLinkId);
         const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
-        expect(JSON.parse(link!.address as string)).toEqual({ relayLinkId: "usb-RELAY", channel: 20, group: 82 });
+        expect(JSON.parse(link!.address as string)).toMatchObject({ relayLinkId: "usb-RELAY", channel: 20, group: 82 });
       } finally {
         await new Promise<void>((resolve) => registryServer.close(() => resolve()));
       }
@@ -1015,7 +1020,7 @@ describe("server.ts: session-open/session-close dispatch", () => {
       await flush();
 
       const link = h.store.snapshotRows().links.find((l) => l.id === childLinkId);
-      expect(JSON.parse(link!.address as string)).toEqual({ relayLinkId: "usb-RELAY", channel: 37, group: 43 });
+      expect(JSON.parse(link!.address as string)).toMatchObject({ relayLinkId: "usb-RELAY", channel: 37, group: 43 });
     });
   });
 });
@@ -2402,13 +2407,14 @@ describe("server.ts: radio survey and channel map", () => {
     return { survey, set };
   }
 
-  function fakeHub(map: RadioMap) {
+  function fakeHub(map: RadioMap, hints = new Map<string, RadioHint>()) {
     const listeners = new Set<(m: RadioMap) => void>();
     let current = map;
     const hub = {
       start: vi.fn(),
       stop: vi.fn(),
       get: () => current,
+      hints: () => hints,
       refresh: vi.fn(async () => {}),
       refreshScores: vi.fn(async () => {}),
       onChange: (l: (m: RadioMap) => void) => {
@@ -2515,6 +2521,26 @@ describe("server.ts: radio survey and channel map", () => {
     change({ available: false, networkMac: null, scores: [], robots: [] });
     const last = ws.sent.filter((m) => m.type === "radio-map").pop() as RadioMap;
     expect(last.available).toBe(false);
+  });
+
+  it("takes a robot's address from the map, but not while the robot is on a direct link", async () => {
+    const { survey } = fakeSurvey();
+    const hints = new Map([["tigez", { seen: { channel: 72, group: 180 }, reserved: null }]]);
+    const { hub, change } = fakeHub(emptyMap, hints);
+    const h = await harness({ survey, mapHub: hub });
+    const id = 3527777815;
+    h.store.upsertDevice({ id, name: "tigez", kind: "robot", at: 1 });
+    const radio = () => {
+      const row = h.store.projectionRows().devices.find((d) => d.id === id);
+      return [row?.radioChannel, row?.radioGroup, row?.radioSource];
+    };
+    change(emptyMap);
+    expect(radio()).toEqual([72, 180, "registry"]);
+
+    h.store.learnRadioAddress(id, 52, 179, "robot");
+    h.runtime.sessionsByLink.set("usb-tigez", { deviceId: id, transport: "usb" } as never);
+    change(emptyMap);
+    expect(radio()).toEqual([52, 179, "robot"]);
   });
 
   it("a finished measurement refreshes the hub's scores", async () => {

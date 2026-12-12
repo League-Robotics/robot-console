@@ -65,7 +65,7 @@
 import { isSequencedVerb, rawRadioChildLinkId, type WireField } from "@robot-console/protocol";
 import type { ConnectedSession } from "./connector.js";
 import type { Reconciler, ReconcilerSessions } from "./reconciler.js";
-import { resolveDeviceRadio, type DeviceRadioOverride } from "../radioOverride.js";
+import { dialAddresses, type RadioHint } from "../radio/dialAddresses.js";
 import { resolveRobotAddress, type RegistryLocation } from "../mbrelayRegistry.js";
 import { UI_SESSION_IDENTITY, type ProjectionLinkRow, type SessionIdentity, type Store } from "../store/index.js";
 
@@ -88,6 +88,8 @@ export interface SessionOpsReconciler {
 export interface SessionOpsDeps {
   readonly store: SessionOpsStore;
   readonly reconciler: SessionOpsReconciler;
+  /** What the fleet's channel map knows about a robot, if there is a map. */
+  readonly radioHint?: ((name: string) => RadioHint | undefined) | undefined;
 }
 
 /** `open_session`'s two accepted shapes -- a direct link, or a named
@@ -126,8 +128,8 @@ function parseChannelGroupAddress(address: unknown): { channel: number; group: n
 }
 
 /** Parses `{host, registryPort}` off an already-JSON-parsed mbrelay
- * `ProjectionLinkRow.address` -- the location `resolveDeviceRadio`'s own
- * `registry` option needs to reach mbrelay's name registry over HTTP.
+ * `ProjectionLinkRow.address` -- the location `resolveRobotAddress`
+ * needs to reach mbrelay's name registry over HTTP.
  * Only an `_mbrelay._tcp` pool's own link row ever carries a
  * `registryPort` -- a local `usb` relay's address never does. Never
  * throws. */
@@ -163,62 +165,41 @@ function resolveFleetRegistryLocation(store: SessionOpsStore): RegistryLocation 
   return undefined;
 }
 
-/**
- * The radio address a `{relayLinkId, name}` bridge dials, in this order:
- * the device's stored override; mbrelay's name registry, whenever one
- * answers; the address already on this (robot, bridge) pair's own link
- * row; the name-derived default. See `sprint.md`'s own Design
- * Rationale / bench-defect history for why this order (a registry
- * answer outranks a possibly-stale sighted row).
- */
-async function resolveBridgeAddress(
-  name: string,
-  override: DeviceRadioOverride,
-  rowAddress: { channel: number; group: number } | undefined,
-  registry: RegistryLocation | undefined,
-): Promise<{ channel: number; group: number }> {
-  if (override.radioSource === "override" && override.radioChannel !== null && override.radioGroup !== null) {
-    return { channel: override.radioChannel, group: override.radioGroup };
-  }
-  if (registry !== undefined) {
-    const resolved = await resolveRobotAddress(name, registry);
-    if (resolved.outcome !== "local-derived") {
-      return { channel: resolved.channel, group: resolved.group };
-    }
-  }
-  return rowAddress ?? (await resolveDeviceRadio(name, override));
-}
-
 /** Resolves `{relayLinkId, name}` to a concrete child `links` row (radio
  * address included), upserting that row if needed, and returns the
  * child's own link id -- the id every subsequent `requestOpen`/session
  * read keys on. Split out of {@link openSession} only for readability;
  * has no meaning as its own operation. */
-async function resolveRelayChildLinkId(store: SessionOpsStore, relayLinkId: string, name: string): Promise<string> {
+async function resolveRelayChildLinkId({ store, radioHint }: SessionOpsDeps, relayLinkId: string, name: string): Promise<string> {
   // Found by name, not by recomputing a numeric device id from it:
   // `devices.id` is the chip's own `FICR.DEVICEID[1]`, and many
   // different ids can decode to the same five-letter name -- see
   // `wsMessages.ts`'s own doc comment.
   const existingDevice = store.projectionRows().devices.find((candidate) => candidate.name === name);
-  const override: DeviceRadioOverride = existingDevice
-    ? { radioChannel: existingDevice.radioChannel, radioGroup: existingDevice.radioGroup, radioSource: existingDevice.radioSource }
-    : { radioChannel: null, radioGroup: null, radioSource: null };
   const childLinkId = `radio-${name}-via-${relayLinkId}`;
-  // If this exact (name, relay) pair's own `links` row already exists,
-  // its own `address` is the channel/group already confirmed reachable
-  // -- reuse it rather than re-deriving a fresh one (sprint 016 ticket
-  // 004, SUC-004).
   const existingLink = store.projectionRows().links.find((candidate) => candidate.id === childLinkId);
-  const sightedAddress = existingLink ? parseChannelGroupAddress(existingLink.address) : undefined;
-  const registry = resolveRegistryLocationForRelay(store, relayLinkId) ?? resolveFleetRegistryLocation(store);
-  const { channel, group } = await resolveBridgeAddress(name, override, sightedAddress, registry);
+  const lastUsed = existingLink ? parseChannelGroupAddress(existingLink.address) : undefined;
+  const location = resolveRegistryLocationForRelay(store, relayLinkId) ?? resolveFleetRegistryLocation(store);
+  const resolved = location ? await resolveRobotAddress(name, location) : undefined;
+  const hint = radioHint?.(name);
+  const dial = dialAddresses({
+    name,
+    ...(existingDevice ? { device: existingDevice } : {}),
+    ...(hint ? { hint } : {}),
+    ...(resolved && resolved.outcome !== "local-derived" ? { registry: resolved } : {}),
+    ...(lastUsed ? { lastUsed } : {}),
+  });
+  const [first] = dial;
+  if (first === undefined) {
+    throw new Error(`no radio address is known for "${name}"`);
+  }
   // The named robot's own device row, when known, owns the child link
   // from the first attempt -- so a failed bridge shows on that robot's
   // card instead of on a link no card lists.
   store.upsertLink({
     id: childLinkId,
     transport: "radio",
-    address: { relayLinkId, channel, group },
+    address: { relayLinkId, channel: first.channel, group: first.group, robotName: name, dial },
     ...(existingDevice ? { deviceId: existingDevice.id } : {}),
     at: Date.now(),
   });
@@ -249,7 +230,7 @@ export async function openSession(deps: SessionOpsDeps, params: OpenSessionParam
     "linkId" in params
       ? params.linkId
       : "name" in params
-        ? await resolveRelayChildLinkId(deps.store, params.relayLinkId, params.name)
+        ? await resolveRelayChildLinkId(deps, params.relayLinkId, params.name)
         : upsertRawRadioChildLink(deps.store, params.relayLinkId, params.channel, params.group);
   const { refusedReason } = await deps.reconciler.requestOpen(linkId);
   if (refusedReason === undefined) {

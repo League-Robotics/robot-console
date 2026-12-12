@@ -10,24 +10,23 @@ export interface SeenReporterDeps {
 }
 
 export interface SeenReporter {
-  seen(name: string, channel: number): void;
+  seen(name: string, channel: number, group: number): void;
 }
 
 export function createSeenReporter(deps: SeenReporterDeps): SeenReporter {
   const now = deps.now ?? Date.now;
   const intervalMs = deps.intervalMs ?? SEEN_REPORT_INTERVAL_MS;
-  const lastReport = new Map<string, number>();
+  const lastReport = new Map<string, { channel: number; group: number; at: number }>();
 
   return {
-    seen(name, channel) {
-      const key = `${name}\u0000${channel}`;
+    seen(name, channel, group) {
       const at = now();
-      const previous = lastReport.get(key);
-      if (previous !== undefined && at - previous < intervalMs) {
+      const previous = lastReport.get(name);
+      if (previous?.channel === channel && previous.group === group && at - previous.at < intervalMs) {
         return;
       }
-      lastReport.set(key, at);
-      mapSeen(deps.client, name, channel).catch((err: unknown) => {
+      lastReport.set(name, { channel, group, at });
+      mapSeen(deps.client, name, channel, group).catch((err: unknown) => {
         if (!isMapUnavailable(err)) deps.onError?.(err);
       });
     },

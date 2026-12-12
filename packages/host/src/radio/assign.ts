@@ -9,12 +9,12 @@ import {
   mapRelease,
   mapReserve,
   type MapCaller,
+  type Reservation,
 } from "../mbregistry/channelMap.js";
 import { reboot, set, show } from "./robotRadioStore.js";
 import type {
   AssignResult,
   AssignStep,
-  ConsoleOnlyReason,
   FailedStage,
   FreeChannel,
   RefusedCode,
@@ -35,7 +35,8 @@ export interface AssignDeps {
   client: MapCaller | undefined;
   findSession(deviceId: number): ConnectedSession | undefined;
   deviceName(deviceId: number): string | undefined;
-  recordOverride(deviceId: number, channel: number, group: number): void;
+  /** Records the address now on the robot. */
+  recordRadio(deviceId: number, channel: number, group: number): void;
   onProgress?(step: AssignStep): void;
   now?(): number;
   reopen(deviceId: number, previous: ConnectedSession): Promise<ConnectedSession | undefined>;
@@ -71,10 +72,6 @@ export async function assignRadio(request: AssignRequest, deps: AssignDeps): Pro
   const now = deps.now ?? Date.now;
   const progress = (step: AssignStep): void => deps.onProgress?.(step);
 
-  const consoleOnly = (reason: ConsoleOnlyReason, message: string): AssignResult => {
-    deps.recordOverride(deviceId, channel, group);
-    return { outcome: "console-only", reason, channel, group, message };
-  };
   const failed = (stage: FailedStage, message: string, code: string | null = null): AssignResult => ({
     outcome: "failed",
     stage,
@@ -85,7 +82,7 @@ export async function assignRadio(request: AssignRequest, deps: AssignDeps): Pro
   progress("checking");
   const session = deps.findSession(deviceId);
   if (session === undefined || (session.transport !== "usb" && session.transport !== "mbregistry")) {
-    return consoleOnly("not-writable", "the robot is not connected over USB to this console");
+    return failed("check", "Plug the robot in by USB and connect to it, then save. The channel is kept on the robot.");
   }
   const name = session.simulatedName ?? deps.deviceName(deviceId);
   if (name === undefined) {
@@ -99,29 +96,23 @@ export async function assignRadio(request: AssignRequest, deps: AssignDeps): Pro
     return failed("check", `could not read the robot's radio settings: ${errorText(err)}`);
   }
   if (current.kind === "unsupported") {
-    return consoleOnly("old-firmware", "the robot's firmware cannot store a radio address");
+    return failed("check", "The robot's program is too old to keep a radio channel. Flash the latest firmware, then save.");
   }
   if (current.kind === "rejected") {
     return failed("check", `the robot refused the radio query: ${current.why}`);
   }
-  if (deps.client === undefined) {
-    return consoleOnly("no-registry", "no channel registry is connected");
+  if (current.src === "program") {
+    return failed("check", "The robot's program sets its own radio channel. Change it in the program's code and flash it again.");
   }
   const client = deps.client;
 
   progress("reserving");
   const startedAt = now();
-  let reservation;
+  let reservation: Reservation | undefined;
   try {
-    reservation = await mapReserve(client, name, channel);
+    reservation = client && (await mapReserve(client, name, channel, group));
   } catch (err) {
-    if (err instanceof MbregistryError) {
-      if (err.code === "not_owner") {
-        return consoleOnly("not-owner", "the robot is attached to another computer's registry");
-      }
-      if (isMapUnavailable(err)) {
-        return consoleOnly("no-channel-map", "the registry has no channel map");
-      }
+    if (client !== undefined && err instanceof MbregistryError) {
       if (REFUSALS.has(err.code)) {
         const holder = typeof err.details?.holder === "string" ? err.details.holder : null;
         const nextFree = (await mapFree(client).catch(() => [] as number[])).find((c) => c !== channel) ?? null;
@@ -134,14 +125,22 @@ export async function assignRadio(request: AssignRequest, deps: AssignDeps): Pro
           message: err.message,
         };
       }
-      return failed("reserve", err.message, err.code);
+      // With no map to reserve in, the robot still takes the channel.
+      if (err.code !== "not_owner" && !isMapUnavailable(err)) {
+        return failed("reserve", err.message, err.code);
+      }
+    } else {
+      return failed("reserve", errorText(err));
     }
-    return failed("reserve", errorText(err));
   }
 
-  const { claimId, displaces } = reservation;
-  const release = (): Promise<boolean> => mapRelease(client, claimId).catch(() => false);
-  if (displaces !== null && request.confirmDisplace !== true) {
+  const displaces = reservation?.displaces ?? null;
+  const release = async (): Promise<void> => {
+    if (client && reservation) {
+      await mapRelease(client, reservation.claimId).catch(() => false);
+    }
+  };
+  if (reservation && displaces !== null && request.confirmDisplace !== true) {
     await release();
     return { outcome: "needs-confirm", channel: reservation.channel, displaces };
   }
@@ -164,17 +163,19 @@ export async function assignRadio(request: AssignRequest, deps: AssignDeps): Pro
   }
 
   progress("committing");
-  if (now() - startedAt > COMMIT_DEADLINE_MS) {
+  if (reservation && now() - startedAt > COMMIT_DEADLINE_MS) {
     await release();
     return failed("expired", "the reservation ran out before the write finished; try again");
   }
   try {
-    await mapCommit(client, claimId);
+    if (client && reservation) {
+      await mapCommit(client, reservation.claimId);
+    }
   } catch (err) {
     await release();
     return failed("commit", errorText(err), err instanceof MbregistryError ? err.code : null);
   }
-  deps.recordOverride(deviceId, channel, group);
+  deps.recordRadio(deviceId, channel, group);
 
   progress("rebooting");
   let warning: string | null = null;
@@ -203,6 +204,9 @@ export async function assignRadio(request: AssignRequest, deps: AssignDeps): Pro
         warning = `could not verify after restarting: ${errorText(err)}`;
       }
     }
+  }
+  if (warning === null && reservation === undefined) {
+    warning = "The channel could not be reserved in the shared map, so another robot may be given it too.";
   }
   return { outcome: "done", channel, group, displaces, warning };
 }

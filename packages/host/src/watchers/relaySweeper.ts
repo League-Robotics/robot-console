@@ -382,7 +382,7 @@ export interface RelaySweeperDeps {
    * shares it with (ticket 004's) bridger. */
   revocation: RelayLeaseRevocation;
   /** Called with a robot's name and radio channel when a probe is answered. */
-  onRobotSeen?: (name: string, channel: number) => void;
+  onRobotSeen?: (name: string, channel: number, group: number) => void;
 }
 
 export interface RelaySweeperOptions {
@@ -587,7 +587,7 @@ export function createRelaySweepPassRunner(
     });
     if (ok) {
       store.setLinkState({ id: linkId, state: "connectable", at, failCount: 0 });
-      deps.onRobotSeen?.(candidate.name, channel);
+      deps.onRobotSeen?.(candidate.name, channel, group);
       return;
     }
     const current = store.snapshotRows().links.find((l) => l.id === linkId);

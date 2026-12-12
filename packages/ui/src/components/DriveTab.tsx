@@ -165,9 +165,11 @@ export interface DriveTabProps {
   /** The owning device's already-resolved name, for the functions
    * panel's remembered-arguments key. */
   name: string;
+  /** The owning device's announced role, for the pad's "no motors" message. */
+  role?: string | null | undefined;
 }
 
-export function DriveTab({ link, name }: DriveTabProps) {
+export function DriveTab({ link, name, role }: DriveTabProps) {
   const linkId = link.id;
   const sendable = useSendable();
   const linkOpen = isLinkUsable(link) && sendable;
@@ -329,6 +331,7 @@ export function DriveTab({ link, name }: DriveTabProps) {
           </h3>
           <DriveControls
             link={link}
+            role={role}
             speedText={speedText}
             onSpeedText={setSpeedText}
             turnRateText={turnRateText}

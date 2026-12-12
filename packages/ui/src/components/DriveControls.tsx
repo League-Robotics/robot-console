@@ -390,8 +390,15 @@ const DIRECTION_ICONS: Record<DriveDirection, IconName> = {
   right: "right",
 };
 
+/** The role a robot announces when it found no motor board at boot
+ * (pxt-nezha-diffdrive `platform/board_detect.h`). It refuses every drive
+ * command until one is switched on, then restarts itself. */
+export const NO_BOT_ROLE = "NOBOT";
+
 export interface DriveControlsProps {
   link: SnapshotLink;
+  /** The owning device's announced role, when known. */
+  role?: string | null | undefined;
   /** The speed box's text, when a parent owns it (the Drive tab's own
    * keyboard and gamepad drive at it too). */
   speedText?: string;
@@ -406,6 +413,7 @@ export interface DriveControlsProps {
 
 export function DriveControls({
   link,
+  role,
   speedText: ownedSpeedText,
   onSpeedText,
   turnRateText: ownedTurnRateText,
@@ -477,6 +485,12 @@ export function DriveControls({
   }
 
   const estopped = link.session?.robotStatus?.estopped === true;
+
+  // The role is read when the robot is identified, so it can outlive the
+  // robot's own restart; a motor answering in STATUS is newer news.
+  const statusFields = link.session?.robotStatus?.fields;
+  const motorSeen = statusFields?.connL === "1" || statusFields?.connR === "1";
+  const noBot = linkOpen && role === NO_BOT_ROLE && !motorSeen;
 
   // A held direction must not survive the link closing out from under
   // it (disconnect/session close mid-hold) -- `useHeldDrive` itself
@@ -583,6 +597,12 @@ export function DriveControls({
       {!linkOpen && (
         <p className="drive-controls-hint" role="status">
           No link open — open a link before driving.
+        </p>
+      )}
+      {noBot && (
+        <p className="drive-controls-hint" role="alert" data-testid="drive-no-bot">
+          No bot: this micro:bit can&apos;t find a robot. Check that the robot&apos;s power switch is on and the
+          micro:bit is pushed all the way in. It restarts by itself when it finds them.
         </p>
       )}
       <div className="drive-controls-pad">

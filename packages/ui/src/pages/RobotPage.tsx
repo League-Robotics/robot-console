@@ -305,7 +305,7 @@ export function RobotPage({ device, link, onActiveTargetChange, showIdentity = f
         ))}
       </div>
 
-      {tab === "drive" && <DriveTab link={link} name={device.name} />}
+      {tab === "drive" && <DriveTab link={link} name={device.name} role={device.role} />}
 
       {tab === "calibration" && <CalibrationPage link={link} name={device.name} device={device} />}
 

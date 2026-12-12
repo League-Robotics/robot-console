@@ -91,11 +91,11 @@ function closedLink(overrides: Partial<Omit<SnapshotLink, "session">> = {}): Sna
   };
 }
 
-function mountControls(link: SnapshotLink): { el: HTMLDivElement; socket: FakeSocket } {
+function mountControls(link: SnapshotLink, role?: string): { el: HTMLDivElement; socket: FakeSocket } {
   let socket: FakeSocket | null = null;
   const el = mount(
     <WsProvider url="ws://test/" socketFactory={() => (socket = new FakeSocket())}>
-      <DriveControls link={link} trackMm={TRACK_MM} />
+      <DriveControls link={link} role={role} trackMm={TRACK_MM} />
     </WsProvider>,
   );
   act(() => {
@@ -817,5 +817,41 @@ describe("DriveControls fixed-angle turns (MOVE_X, added out-of-process 2026-09-
     expect(el.querySelector('[data-testid="turn-180-right"]')!.getAttribute("aria-label")).toBe(
       "Turn 180 degrees right",
     );
+  });
+});
+
+describe("DriveControls -- a robot that found no motor board", () => {
+  const message = (el: HTMLElement) => el.querySelector('[data-testid="drive-no-bot"]');
+
+  function statusLink(connected: "0" | "1"): SnapshotLink {
+    const link = openLink();
+    link.session!.robotStatus = {
+      receivedAt: 0,
+      fields: { connL: connected, connR: connected },
+      ready: false,
+      active: false,
+      estopped: false,
+      stallHalted: false,
+      leaseExpired: false,
+    };
+    return link;
+  }
+
+  it("says to check the power switch", () => {
+    const { el } = mountControls(statusLink("0"), "NOBOT");
+    expect(message(el)?.textContent).toContain("power switch");
+  });
+
+  it("says nothing for a Nezha or a Cutebot Pro", () => {
+    expect(message(mountControls(statusLink("0"), "NEZHA2").el)).toBeNull();
+    expect(message(mountControls(statusLink("0"), "CUTEBOTPRO").el)).toBeNull();
+  });
+
+  it("goes away once a motor answers, even if the role is still the old one", () => {
+    expect(message(mountControls(statusLink("1"), "NOBOT").el)).toBeNull();
+  });
+
+  it("says nothing with the link closed", () => {
+    expect(message(mountControls(closedLink(), "NOBOT").el)).toBeNull();
   });
 });

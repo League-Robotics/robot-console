@@ -14,8 +14,9 @@
  * Besides the pad, two more ways to hold a direction while this tab is
  * showing:
  *
- *  - **Cursor keys** (and WASD): up/down drive, left/right turn in
- *    place, a diagonal arcs. Space or Escape stops. Delete/Backspace
+ *  - **Cursor keys** (and WASD): up/down drive at the speed box's
+ *    mm/s, left/right turn in place at the turn box's deg/s, a diagonal
+ *    arcs with both. Space or Escape stops. Delete/Backspace
  *    removes the selected waypoint. Keys are ignored while a text field
  *    has focus.
  *  - **A gamepad**, if one is plugged in: the left stick gives
@@ -37,7 +38,8 @@ import { useHeldDrive, type WheelTarget as HeldDriveTarget } from "../hooks/useH
 import { findPoseColumns, poseFromValues } from "../lib/pose";
 import type { Waypoint, WaypointFormat } from "../lib/waypointCode";
 import { ChartsPanel } from "./ChartsPanel";
-import { DriveControls, driveSpeedFrom } from "./DriveControls";
+import { DRIVE_TURN_RATE_DEG_S, DriveControls, driveSpeedFrom, turnRateFrom } from "./DriveControls";
+import { turnWheelSpeed, useTrackWidth } from "../hooks/useTrackWidth";
 import { FunctionsPanel } from "./FunctionsPanel";
 import { PathTracePanel } from "./PathTracePanel";
 import { WaypointsPanel } from "./WaypointsPanel";
@@ -58,41 +60,53 @@ export type WheelTarget = HeldDriveTarget;
  * new target every sample. */
 const SPEED_STEP_MM_S = 5;
 
-function clamp(value: number, limit: number): number {
-  const stepped = Math.round(value / SPEED_STEP_MM_S) * SPEED_STEP_MM_S;
-  return Math.max(-limit, Math.min(limit, stepped));
+function step(value: number): number {
+  return Math.round(value / SPEED_STEP_MM_S) * SPEED_STEP_MM_S;
 }
 
 /** `[left, right]` mm/s for a forward demand `v` and a turn demand `w`
- * (both in mm/s, positive = forward / turn right), clamped to the pad's
- * speed. Turning right means the left wheel runs faster. */
-export function mixWheels(v: number, w: number, speed: number = DRIVE_VELOCITY_MM_S): WheelTarget {
-  return [clamp(v + w, speed), clamp(v - w, speed)];
+ * (both in mm/s of wheel speed, positive = forward / turn right). Not
+ * clamped: the forward speed and the turn rate are each what was asked
+ * for, so an arc's outer wheel runs faster than either (2026-12-04).
+ * Turning right means the left wheel runs faster. */
+export function mixWheels(v: number, w: number): WheelTarget {
+  return [step(v + w), step(v - w)];
 }
 
-/** Keyboard state -> wheel target, or `null` when nothing is held. */
-export function keyboardTarget(held: ReadonlySet<string>, speed: number = DRIVE_VELOCITY_MM_S): WheelTarget | null {
+/** Keyboard state -> wheel target, or `null` when nothing is held, or
+ * when a turn is held and `turnWheel` (the turn rate as wheel speed,
+ * mm/s) is not known. */
+export function keyboardTarget(
+  held: ReadonlySet<string>,
+  speed: number = DRIVE_VELOCITY_MM_S,
+  turnWheel: number | null = speed,
+): WheelTarget | null {
   const up = held.has("ArrowUp") || held.has("KeyW");
   const down = held.has("ArrowDown") || held.has("KeyS");
   const left = held.has("ArrowLeft") || held.has("KeyA");
   const right = held.has("ArrowRight") || held.has("KeyD");
   const v = (up ? 1 : 0) - (down ? 1 : 0);
   const w = (right ? 1 : 0) - (left ? 1 : 0);
-  if (v === 0 && w === 0) {
+  if ((v === 0 && w === 0) || (w !== 0 && turnWheel === null)) {
     return null;
   }
-  return mixWheels(v * speed, w * speed, speed);
+  return mixWheels(v * speed, w * (turnWheel ?? 0));
 }
 
 /** Left stick -> wheel target, or `null` inside the dead zone. `y` is
  * the browser's convention (up is negative). */
-export function gamepadTarget(x: number, y: number, speed: number = DRIVE_VELOCITY_MM_S): WheelTarget | null {
+export function gamepadTarget(
+  x: number,
+  y: number,
+  speed: number = DRIVE_VELOCITY_MM_S,
+  turnWheel: number | null = speed,
+): WheelTarget | null {
   const fx = Math.abs(x) < GAMEPAD_DEADZONE ? 0 : x;
   const fy = Math.abs(y) < GAMEPAD_DEADZONE ? 0 : y;
-  if (fx === 0 && fy === 0) {
+  if ((fx === 0 && fy === 0) || (fx !== 0 && turnWheel === null)) {
     return null;
   }
-  return mixWheels(-fy * speed, fx * speed, speed);
+  return mixWheels(-fy * speed, fx * (turnWheel ?? 0));
 }
 
 const DRIVE_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD"]);
@@ -162,6 +176,12 @@ export function DriveTab({ link, name }: DriveTabProps) {
   const [speedText, setSpeedText] = useState(String(DRIVE_VELOCITY_MM_S));
   const speedRef = useRef<number | null>(DRIVE_VELOCITY_MM_S);
   speedRef.current = driveSpeedFrom(speedText);
+  const [turnRateText, setTurnRateText] = useState(String(DRIVE_TURN_RATE_DEG_S));
+  const trackMm = useTrackWidth(linkId, linkOpen);
+  const turnRate = turnRateFrom(turnRateText);
+  /** [mm/s] the turn box's rate as wheel speed, or `null` while unknown. */
+  const turnWheelRef = useRef<number | null>(null);
+  turnWheelRef.current = turnRate !== null && trackMm !== null ? turnWheelSpeed(turnRate, trackMm) : null;
   const [heldKeys, setHeldKeys] = useState<string[]>([]);
   const [gamepadId, setGamepadId] = useState<string | null>(null);
   const [stick, setStick] = useState<WheelTarget | null>(null);
@@ -201,7 +221,7 @@ export function DriveTab({ link, name }: DriveTabProps) {
     const held = new Set<string>();
     const sync = () => {
       const speed = speedRef.current;
-      engine.setSource("keyboard", speed === null ? null : keyboardTarget(held, speed));
+      engine.setSource("keyboard", speed === null ? null : keyboardTarget(held, speed, turnWheelRef.current));
       setHeldKeys([...held]);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -279,7 +299,7 @@ export function DriveTab({ link, name }: DriveTabProps) {
         setGamepadId(id);
       }
       const speed = speedRef.current;
-      const target = pad && speed !== null ? gamepadTarget(pad.axes[0] ?? 0, pad.axes[1] ?? 0, speed) : null;
+      const target = pad && speed !== null ? gamepadTarget(pad.axes[0] ?? 0, pad.axes[1] ?? 0, speed, turnWheelRef.current) : null;
       const changed =
         (target === null) !== (lastTarget === null) ||
         (target !== null && lastTarget !== null && (target[0] !== lastTarget[0] || target[1] !== lastTarget[1]));
@@ -307,7 +327,14 @@ export function DriveTab({ link, name }: DriveTabProps) {
               <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> · <kbd>space</kbd> stops
             </span>
           </h3>
-          <DriveControls link={link} speedText={speedText} onSpeedText={setSpeedText} />
+          <DriveControls
+            link={link}
+            speedText={speedText}
+            onSpeedText={setSpeedText}
+            turnRateText={turnRateText}
+            onTurnRateText={setTurnRateText}
+            trackMm={trackMm}
+          />
           <div className="drive-tab-aids">
             <p className="drive-tab-aid" data-testid="drive-tab-keyboard">
               <strong>Keyboard:</strong> arrow keys (or WASD) drive and turn; space stops.

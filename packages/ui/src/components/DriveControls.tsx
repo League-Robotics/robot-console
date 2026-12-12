@@ -72,7 +72,10 @@
  * real robot (that tuning is explicitly hardware-deferred, per this
  * ticket's Acceptance Criteria: this component's tests prove the
  * command *plumbing*, not real-world motion). Held-direction turning is
- * a pivot (`wheels_v(-v, +v)`/`wheels_v(+v, -v)`) rather than an arc,
+ * a pivot (`wheels_v(-w, +w)`/`wheels_v(+w, -w)`) rather than an arc,
+ * where `w` is the wheel speed for the turn-rate box's deg/s on this
+ * robot's own effective track ({@link useTrackWidth}; 2026-12-04: turns
+ * used to spin at the forward speed, far faster than it reads),
  * mirroring motion-api.md §2's `wheels_x(+d, -d)` in-place-pivot special
  * case; sign convention follows motion-api.md §2.1's "CCW-positive,
  * left wheel is the slower one" rule (positive omega — a left turn —
@@ -177,14 +180,19 @@ import type { SnapshotLink } from "@robot-console/host/src/wsMessages.js";
 import { useSendable, useWsActions } from "../ws/WsProvider";
 import { isLinkUsable } from "../deviceDisplay";
 import { useHeldDrive } from "../hooks/useHeldDrive";
+import { turnWheelSpeed, useTrackWidth } from "../hooks/useTrackWidth";
 import { clearEstop } from "../lib/estop";
 import { Icon, StopOctagon, type IconName } from "./Icon";
 import "./DriveControls.css";
 
 /** [mm/s] -- see this module's doc comment for why 150. */
-const DRIVE_VELOCITY_MM_S = 150;
+export const DRIVE_VELOCITY_MM_S = 150;
+/** [deg/s] -- the turn-rate box's starting value. */
+export const DRIVE_TURN_RATE_DEG_S = 90;
 
-/** `cruise` field for every fixed-angle `MOVE_X` turn. `0` is not "zero
+/** (Retired 2026-12-04: fixed turns and nudges now send the box speeds
+ * as `cruise` instead of the `0` default sentinel described below.)
+ * `cruise` field for every fixed-angle `MOVE_X` turn. `0` is not "zero
  * speed" -- it is the wire's own "use the robot's configured default
  * cruise" sentinel (`motion-api.md` §1.1: "An X-form's commanded value
  * is a displacement... so `cruise` is its own argument. Pass `0` for
@@ -197,7 +205,6 @@ const DRIVE_VELOCITY_MM_S = 150;
  * wire's own contract for this field, the same class of mistake as the
  * `rotation` units bug this same pass fixed (see this module's doc
  * comment). */
-const TURN_CRUISE_MM_S = 0;
 /** [ms] -- `timeout` field for a fixed 90 degree `MOVE_X` turn. */
 const TURN_90_TIMEOUT_MS = 4000;
 /** [ms] -- `timeout` field for a fixed 180 degree `MOVE_X` turn (longer
@@ -253,16 +260,16 @@ const DIRECTION_LABELS: Record<DriveDirection, string> = {
 
 /** `[left, right]` wheel velocities, `[mm/s]`, for one held direction.
  * See this module's doc comment for the sign convention. */
-function wheelVelocities(direction: DriveDirection, speed: number): [number, number] {
+function wheelVelocities(direction: DriveDirection, speed: number, turnWheel: number): [number, number] {
   switch (direction) {
     case "forward":
       return [speed, speed];
     case "backward":
       return [-speed, -speed];
     case "left":
-      return [-speed, speed];
+      return [-turnWheel, turnWheel];
     case "right":
-      return [speed, -speed];
+      return [turnWheel, -turnWheel];
   }
 }
 
@@ -276,6 +283,11 @@ export function driveSpeedFrom(text: string): number | null {
   const value = Number(text);
   return text.trim() !== "" && Number.isFinite(value) && value > 0 ? value : null;
 }
+
+/** The turn rate the turn box's text stands for, `[deg/s]`, or `null`
+ * when it is not a positive number. Same rules as {@link driveSpeedFrom}:
+ * no maximum, nothing substituted. */
+export const turnRateFrom = driveSpeedFrom;
 
 /** The `MOVE_X` displacement one nudge of each direction commands, plus
  * the accessible name that describes it. `rotationDeg` is CCW-positive
@@ -384,9 +396,22 @@ export interface DriveControlsProps {
    * keyboard and gamepad drive at it too). */
   speedText?: string;
   onSpeedText?: (text: string) => void;
+  /** The turn-rate box's text `[deg/s]`, when a parent owns it. */
+  turnRateText?: string;
+  onTurnRateText?: (text: string) => void;
+  /** [mm] the robot's effective track, when a parent already reads it
+   * (`undefined`: this component reads it itself). */
+  trackMm?: number | null;
 }
 
-export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: DriveControlsProps) {
+export function DriveControls({
+  link,
+  speedText: ownedSpeedText,
+  onSpeedText,
+  turnRateText: ownedTurnRateText,
+  onTurnRateText,
+  trackMm: ownedTrackMm,
+}: DriveControlsProps) {
   const linkId = link.id;
   const sendable = useSendable();
   const linkOpen = isLinkUsable(link) && sendable;
@@ -397,6 +422,15 @@ export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: 
   const [localSpeedText, setLocalSpeedText] = useState(String(DRIVE_VELOCITY_MM_S));
   const speedText = ownedSpeedText ?? localSpeedText;
   const setSpeedText = onSpeedText ?? setLocalSpeedText;
+  const [localTurnRateText, setLocalTurnRateText] = useState(String(DRIVE_TURN_RATE_DEG_S));
+  const turnRateText = ownedTurnRateText ?? localTurnRateText;
+  const setTurnRateText = onTurnRateText ?? setLocalTurnRateText;
+  const ownTrackMm = useTrackWidth(linkId, linkOpen && ownedTrackMm === undefined);
+  const trackMm = ownedTrackMm === undefined ? ownTrackMm : ownedTrackMm;
+  const turnRate = turnRateFrom(turnRateText);
+  /** [mm/s] wheel speed for the turn box's rate, or `null` when either
+   * the rate or the robot's track is not known. */
+  const turnWheel = turnRate !== null && trackMm !== null ? turnWheelSpeed(turnRate, trackMm) : null;
 
   function release(): void {
     held.setTarget(null);
@@ -408,13 +442,14 @@ export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: 
     if (!linkOpen || activeRef.current !== null) {
       return;
     }
+    const turning = direction === "left" || direction === "right";
     const speed = driveSpeedFrom(speedText);
-    if (speed === null) {
+    if (turning ? turnWheel === null : speed === null) {
       return;
     }
     activeRef.current = direction;
     setActiveDirection(direction);
-    held.setTarget(wheelVelocities(direction, speed));
+    held.setTarget(wheelVelocities(direction, speed ?? 0, turnWheel ?? 0));
   }
 
   /** One-shot fixed turn -- a click, not a hold. See this module's doc
@@ -422,13 +457,13 @@ export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: 
    * `rotationDeg` is converted through {@link degreesToMilliradians}
    * before it goes on the wire. */
   function turn(rotationDeg: number, timeoutMs: number): void {
-    if (!linkOpen) {
+    if (!linkOpen || turnWheel === null) {
       return;
     }
     sendCommand(linkId, "MOVE_X", [
       0,
       degreesToMilliradians(rotationDeg),
-      TURN_CRUISE_MM_S,
+      Math.round(turnWheel),
       timeoutMs,
     ]);
   }
@@ -475,10 +510,14 @@ export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: 
       return;
     }
     const spec = NUDGE_BY_DIRECTION[direction];
+    const cruise = spec.rotationDeg !== 0 ? turnWheel : driveSpeedFrom(speedText);
+    if (cruise === null) {
+      return;
+    }
     sendCommand(linkId, "MOVE_X", [
       spec.distanceMm,
       degreesToMilliradians(spec.rotationDeg),
-      TURN_CRUISE_MM_S,
+      Math.round(cruise),
       NUDGE_TIMEOUT_MS,
     ]);
   }
@@ -607,6 +646,33 @@ export function DriveControls({ link, speedText: ownedSpeedText, onSpeedText }: 
           <span className="drive-controls-speed-invalid" role="alert" data-testid="drive-speed-invalid">
             {" "}Enter a speed in mm/s
           </span>
+        )}
+        <label htmlFor="drive-controls-turn-input" className="drive-controls-turn-label">
+          Turn
+        </label>{" "}
+        <input
+          id="drive-controls-turn-input"
+          data-testid="drive-turn-rate"
+          type="number"
+          inputMode="numeric"
+          min={0}
+          step={10}
+          value={turnRateText}
+          aria-invalid={turnRate === null}
+          onChange={(event) => setTurnRateText(event.target.value)}
+        />{" "}
+        °/s
+        {turnRate === null ? (
+          <span className="drive-controls-speed-invalid" role="alert" data-testid="drive-turn-rate-invalid">
+            {" "}Enter a turn rate in °/s
+          </span>
+        ) : (
+          linkOpen &&
+          trackMm === null && (
+            <span className="drive-controls-speed-invalid" role="status" data-testid="drive-track-unknown">
+              {" "}Turns wait for the robot&apos;s track width
+            </span>
+          )
         )}
         {estopped && (
           <button

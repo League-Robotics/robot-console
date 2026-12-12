@@ -56,6 +56,9 @@ afterEach(() => {
 });
 
 const LINK_ID = "usb-ROBOT-A";
+/** [mm] an effective track on which the default 90 deg/s turn rate is
+ * exactly 100 mm/s of wheel speed: (pi/2) * (400/pi) / 2. */
+const TRACK_MM = 400 / Math.PI;
 
 function openLink(overrides: Partial<SnapshotLink> = {}): SnapshotLink {
   return {
@@ -92,7 +95,7 @@ function mountControls(link: SnapshotLink): { el: HTMLDivElement; socket: FakeSo
   let socket: FakeSocket | null = null;
   const el = mount(
     <WsProvider url="ws://test/" socketFactory={() => (socket = new FakeSocket())}>
-      <DriveControls link={link} />
+      <DriveControls link={link} trackMm={TRACK_MM} />
     </WsProvider>,
   );
   act(() => {
@@ -119,7 +122,7 @@ function mountControlsRemovable(
   const url = "ws://test/";
   const el = mount(
     <WsProvider url={url} socketFactory={socketFactory}>
-      <DriveControls link={link} />
+      <DriveControls link={link} trackMm={TRACK_MM} />
     </WsProvider>,
   );
   act(() => {
@@ -153,6 +156,97 @@ function setSpeed(el: HTMLDivElement, text: string): void {
   });
 }
 
+function setTurnRate(el: HTMLDivElement, text: string): void {
+  const input = el.querySelector<HTMLInputElement>('[data-testid="drive-turn-rate"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  act(() => {
+    setter.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function mouseDown(el: HTMLDivElement, testId: string): void {
+  const button = el.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!;
+  act(() => {
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  });
+}
+
+function click(el: HTMLDivElement, testId: string): void {
+  const button = el.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!;
+  act(() => {
+    button.click();
+  });
+}
+
+describe("DriveControls turn-rate box", () => {
+  it("defaults to 90 deg/s and turns at it, separately from the forward speed", () => {
+    const { el, socket } = mountControls(openLink());
+    expect(el.querySelector<HTMLInputElement>('[data-testid="drive-turn-rate"]')!.value).toBe("90");
+    setSpeed(el, "400");
+    mouseDown(el, "drive-left");
+    expect(sentMessages(socket)).toEqual([
+      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [-100, 100, 400] },
+    ]);
+  });
+
+  it("scales held turns and the fixed-turn buttons with the rate typed", () => {
+    const { el, socket } = mountControls(openLink());
+    setTurnRate(el, "45");
+    click(el, "turn-90-left");
+    expect(sentMessages(socket)).toEqual([
+      { type: "send-command", linkId: LINK_ID, verb: "MOVE_X", fields: [0, 1571, 50, 4000] },
+    ]);
+  });
+
+  it("turns nothing and says so for an unusable rate, while forward still drives", () => {
+    const { el, socket } = mountControls(openLink());
+    setTurnRate(el, "0");
+    expect(el.querySelector('[data-testid="drive-turn-rate-invalid"]')?.textContent).toContain("Enter a turn rate");
+    mouseDown(el, "drive-right");
+    click(el, "turn-180-right");
+    expect(sentMessages(socket)).toEqual([]);
+  });
+});
+
+describe("DriveControls track width (read from the robot when no parent passes it)", () => {
+  function mountOwnTrack(): { el: HTMLDivElement; socket: FakeSocket } {
+    let socket: FakeSocket | null = null;
+    const el = mount(
+      <WsProvider url="ws://test/" socketFactory={() => (socket = new FakeSocket())}>
+        <DriveControls link={openLink()} />
+      </WsProvider>,
+    );
+    act(() => {
+      socket!.emitOpen();
+    });
+    return { el, socket: socket! };
+  }
+
+  it("asks for track_width and rotational_slip, and turns nothing until both arrive", () => {
+    const { el, socket } = mountOwnTrack();
+    expect(sentMessages(socket)).toEqual([
+      { type: "send-command", linkId: LINK_ID, verb: "GET", fields: ["track_width"] },
+      { type: "send-command", linkId: LINK_ID, verb: "GET", fields: ["rotational_slip"] },
+    ]);
+    socket.sent.length = 0;
+    expect(el.querySelector('[data-testid="drive-track-unknown"]')).not.toBeNull();
+    click(el, "turn-90-left");
+    expect(sentMessages(socket)).toEqual([]);
+
+    act(() => {
+      socket.emitMessage({ type: "line", linkId: LINK_ID, direction: "rx", line: "get track_width 180" });
+      socket.emitMessage({ type: "line", linkId: LINK_ID, direction: "rx", line: "get rotational_slip 2" });
+    });
+    expect(el.querySelector('[data-testid="drive-track-unknown"]')).toBeNull();
+    click(el, "turn-90-left");
+    // Effective track 180 / 2 = 90 mm; 90 deg/s -> (pi/2) * 45 = 70.7 mm/s.
+    expect(sentMessages(socket)).toEqual([
+      { type: "send-command", linkId: LINK_ID, verb: "MOVE_X", fields: [0, 1571, 71, 4000] },
+    ]);
+  });
+});
+
 describe("DriveControls speed box", () => {
   it("defaults to the drive speed", () => {
     const { el } = mountControls(openLink());
@@ -162,12 +256,12 @@ describe("DriveControls speed box", () => {
   it("drives at the speed typed in", () => {
     const { el, socket } = mountControls(openLink());
     setSpeed(el, "250");
-    const left = el.querySelector<HTMLButtonElement>('[data-testid="drive-left"]')!;
+    const forward = el.querySelector<HTMLButtonElement>('[data-testid="drive-forward"]')!;
     act(() => {
-      left.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      forward.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     });
     expect(sentMessages(socket)).toEqual([
-      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [-250, 250, 400] },
+      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [250, 250, 400] },
     ]);
   });
 
@@ -288,7 +382,7 @@ describe("DriveControls", () => {
 
     const messages = sentMessages(socket);
     expect(messages).toEqual([
-      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [-150, 150, 400] },
+      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [-100, 100, 400] },
       { type: "send-command", linkId: LINK_ID, verb: "STOP" },
     ]);
   });
@@ -302,7 +396,7 @@ describe("DriveControls", () => {
     });
 
     expect(sentMessages(socket)).toEqual([
-      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [150, -150, 400] },
+      { type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [100, -100, 400] },
     ]);
   });
 
@@ -566,10 +660,10 @@ describe("DriveControls Clear E-STOP (ported from EstopControl.test.tsx, out-of-
  */
 describe("DriveControls nudge strips (MOVE_X one-shot, out-of-process 2026-09-16)", () => {
   const cases: Array<{ testId: string; fields: [number, number, number, number] }> = [
-    { testId: "drive-nudge-forward", fields: [10, 0, 0, 2000] },
-    { testId: "drive-nudge-backward", fields: [-10, 0, 0, 2000] },
-    { testId: "drive-nudge-left", fields: [0, 35, 0, 2000] },
-    { testId: "drive-nudge-right", fields: [0, -35, 0, 2000] },
+    { testId: "drive-nudge-forward", fields: [10, 0, 150, 2000] },
+    { testId: "drive-nudge-backward", fields: [-10, 0, 150, 2000] },
+    { testId: "drive-nudge-left", fields: [0, 35, 100, 2000] },
+    { testId: "drive-nudge-right", fields: [0, -35, 100, 2000] },
   ];
 
   for (const { testId, fields } of cases) {
@@ -660,10 +754,10 @@ describe("DriveControls fixed-angle turns (MOVE_X, added out-of-process 2026-09-
   // pi / 180 * 1000). Field 3 (cruise) is 0 -- the wire's own "use the
   // robot's configured default cruise" sentinel, not an mm/s value.
   const cases: Array<{ testId: string; fields: [number, number, number, number] }> = [
-    { testId: "turn-90-left", fields: [0, 1571, 0, 4000] },
-    { testId: "turn-90-right", fields: [0, -1571, 0, 4000] },
-    { testId: "turn-180-left", fields: [0, 3142, 0, 6000] },
-    { testId: "turn-180-right", fields: [0, -3142, 0, 6000] },
+    { testId: "turn-90-left", fields: [0, 1571, 100, 4000] },
+    { testId: "turn-90-right", fields: [0, -1571, 100, 4000] },
+    { testId: "turn-180-left", fields: [0, 3142, 100, 6000] },
+    { testId: "turn-180-right", fields: [0, -3142, 100, 6000] },
   ];
 
   for (const { testId, fields } of cases) {

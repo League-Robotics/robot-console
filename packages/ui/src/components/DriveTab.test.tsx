@@ -97,6 +97,11 @@ function mountTab(link: SnapshotLink = openLink()): { el: HTMLDivElement; socket
   act(() => {
     socket!.emitOpen();
   });
+  act(() => {
+    // An effective track on which 90 deg/s is 100 mm/s of wheel speed.
+    socket!.emitMessage({ type: "line", linkId: LINK_ID, direction: "rx", line: `get track_width ${400 / Math.PI}` });
+    socket!.emitMessage({ type: "line", linkId: LINK_ID, direction: "rx", line: "get rotational_slip 1" });
+  });
   socket!.sent.length = 0;
   return { el, socket: socket! };
 }
@@ -118,8 +123,14 @@ describe("wheel mixing", () => {
     expect(keyboardTarget(new Set(["ArrowDown"]))).toEqual([-150, -150]);
     expect(keyboardTarget(new Set(["ArrowLeft"]))).toEqual([-150, 150]);
     expect(keyboardTarget(new Set(["KeyD"]))).toEqual([150, -150]);
-    expect(keyboardTarget(new Set(["ArrowUp", "ArrowRight"]))).toEqual([150, 0]);
+    expect(keyboardTarget(new Set(["ArrowUp", "ArrowRight"]))).toEqual([300, 0]);
     expect(keyboardTarget(new Set(["ArrowUp", "ArrowDown"]))).toBeNull();
+    // A separate turn wheel speed: forward and turn are each as asked.
+    expect(keyboardTarget(new Set(["ArrowLeft"]), 400, 100)).toEqual([-100, 100]);
+    expect(keyboardTarget(new Set(["ArrowUp", "ArrowRight"]), 400, 100)).toEqual([500, 300]);
+    // An unknown turn speed drives no turn, but straight still drives.
+    expect(keyboardTarget(new Set(["ArrowLeft"]), 400, null)).toBeNull();
+    expect(keyboardTarget(new Set(["ArrowUp"]), 400, null)).toEqual([400, 400]);
   });
 
   it("gamepadTarget: dead zone, proportional speed, browser y-up-is-negative convention", () => {
@@ -127,8 +138,10 @@ describe("wheel mixing", () => {
     expect(gamepadTarget(0, -1)).toEqual([150, 150]);
     expect(gamepadTarget(0, -0.5)).toEqual([75, 75]);
     expect(gamepadTarget(1, 0)).toEqual([150, -150]);
-    expect(gamepadTarget(0.4, -1)).toEqual([150, 90]);
-    expect(mixWheels(300, 0)).toEqual([150, 150]);
+    expect(gamepadTarget(0.4, -1)).toEqual([210, 90]);
+    expect(gamepadTarget(0.4, -1, 150, 100)).toEqual([190, 110]);
+    expect(gamepadTarget(0.4, -1, 150, null)).toBeNull();
+    expect(mixWheels(300, 0)).toEqual([300, 300]);
   });
 });
 
@@ -158,7 +171,7 @@ describe("DriveTab keyboard", () => {
     act(() => {
       vi.advanceTimersByTime(150);
     });
-    expect(sent(socket).at(-1)).toEqual({ type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [150, 0, 400] });
+    expect(sent(socket).at(-1)).toEqual({ type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [250, 50, 400] });
     key("keydown", "Space");
     const tail = sent(socket).slice(-2);
     expect(tail[0]).toEqual({ type: "send-command", linkId: LINK_ID, verb: "STOP" });
@@ -213,8 +226,8 @@ describe("DriveTab gamepad", () => {
     act(() => {
       vi.advanceTimersByTime(60);
     });
-    expect(sent(socket)[0]).toEqual({ type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [150, 90, 400] });
-    expect(el.querySelector('[data-testid="drive-tab-gamepad"]')?.textContent).toContain("Wheels 150 / 90 mm/s");
+    expect(sent(socket)[0]).toEqual({ type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [190, 110, 400] });
+    expect(el.querySelector('[data-testid="drive-tab-gamepad"]')?.textContent).toContain("Wheels 190 / 110 mm/s");
 
     stubGamepad([0, 0]);
     act(() => {

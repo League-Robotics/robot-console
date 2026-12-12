@@ -269,13 +269,16 @@ describe("App shell: disconnected-from-host banner reaches a mounted RobotPage r
     act(() => {
       socket().close();
     });
-    expect(socket().sent).toEqual([]);
+    // The only traffic before the send: the Drive pad reading the track
+    // width it converts turn rates with.
+    const before = socket().sent.map((raw) => (JSON.parse(raw) as { verb: string }).verb);
+    expect(before).toEqual(["GET", "GET"]);
 
     act(() => {
       el.querySelector<HTMLButtonElement>('[data-testid="test-raw-send"]')!.click();
     });
 
-    expect(socket().sent).toEqual([]);
+    expect(socket().sent).toHaveLength(before.length);
     // Sprint 022 ticket 007: the log this send lands in is `ConsoleDock`'s
     // now, not a RobotPage-owned console -- open it (collapsed by
     // default) to read it, same as a student would.

@@ -37,5 +37,8 @@
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "allowScripts": {
+    "node-hid@3.4.0": true
   }
 }

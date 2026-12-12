@@ -176,6 +176,10 @@
   font-size: 14px;
 }
 
+.drive-controls-speed .drive-controls-turn-label {
+  margin-left: 12px;
+}
+
 .drive-controls-clear-estop-button {
   margin-left: auto;
 }

@@ -108,7 +108,7 @@ describe("CalibrationTable", () => {
       />,
     );
     expect(el.textContent).toMatch(/from distance calibration/);
-    type(el, "calibration-wheel-diameter", "81.37");
+    type(el, "calibration-wheel-diameter", "8.137");
     expect(onPatch).toHaveBeenCalledWith({ wheelDiameterMm: 81.37, wheelDiameterSource: "entered" });
   });
 

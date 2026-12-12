@@ -47,7 +47,7 @@ describe("calibration maths", () => {
   it("calibrationCode builds up line by line as information arrives", () => {
     expect(calibrationCode({}, "gopiv")).toBe("");
     expect(calibrationCode({ wheelDiameterMm: 90.68 }, "gopiv")).toBe(
-      ["// gopiv calibration", "diffDrive.setWheelCalibration(90.68 * Math.PI / 360)  // wheel diameter 90.68 mm"].join("\n"),
+      ["// gopiv calibration", "diffDrive.setWheelCalibration(9.068 * 10 * Math.PI / 360)  // wheel diameter 9.068 cm"].join("\n"),
     );
     const full = calibrationCode(
       { wheelDiameterMm: 90.28, measuredTrackWidthCm: 11.5, reportedTrackWidthCm: 8.84, reportedWithDiameterMm: 90.28 },
@@ -55,7 +55,7 @@ describe("calibration maths", () => {
     );
     expect(full.split("\n")).toEqual([
       "// gopiv calibration",
-      "diffDrive.setWheelCalibration(90.28 * Math.PI / 360)  // wheel diameter 90.28 mm",
+      "diffDrive.setWheelCalibration(9.028 * 10 * Math.PI / 360)  // wheel diameter 9.028 cm",
       "diffDrive.setTrackWidth(11.5)  // measured track width, cm",
       "diffDrive.setConfigValue(ConfigField.RotationalSlip, 1.301)  // measured 11.5 cm / effective 8.84 cm",
     ]);
@@ -172,7 +172,7 @@ describe("calibrationCode -- fed by the robot's own calshow store, for a session
 
   it("both stored on the robot: emits both lines from calshow, correctly provenanced, with no session data at all", () => {
     const code = calibrationCode({}, "gopiv", { calStore: BOTH_STORED });
-    expect(code).toContain(`diffDrive.setWheelCalibration(${calibToDiameterMm(0.7856)} * Math.PI / 360)`);
+    expect(code).toContain("diffDrive.setWheelCalibration(9.002 * 10 * Math.PI / 360)");
     expect(code).toContain("stored on the robot (calshow)");
     expect(code).toContain("diffDrive.setTrackWidth(11.42)");
     expect(code).toContain("ConfigField.RotationalSlip, 1.008");
@@ -181,7 +181,7 @@ describe("calibrationCode -- fed by the robot's own calshow store, for a session
 
   it("neither stored: emits both lines from the compiled defaults, unmistakably labelled NOT measured, naming the firmware profile", () => {
     const code = calibrationCode({}, "gopiv", { calStore: NEITHER_STORED, firmwareProfile: "calibration-0.20260919.4" });
-    expect(code).toContain(`diffDrive.setWheelCalibration(${CALIBRATION_IMAGE_BASELINE_DIAMETER_MM} * Math.PI / 360)`);
+    expect(code).toContain(`diffDrive.setWheelCalibration(${CALIBRATION_IMAGE_BASELINE_DIAMETER_MM / 10} * 10 * Math.PI / 360)`);
     expect(code).toContain("NOT measured -- calibration-0.20260919.4's compiled default");
     expect(code).toContain("diffDrive.setTrackWidth(11.5)");
     expect(code).toContain("ConfigField.RotationalSlip, 1)");
@@ -201,7 +201,7 @@ describe("calibrationCode -- fed by the robot's own calshow store, for a session
   it("only turn stored: still emits a wheel line from the compiled default", () => {
     const onlyTurn: CalStoreDefaults = { ...NEITHER_STORED, hasTurn: true, trackWidthCm: 11.42, slip: 1.008 };
     const code = calibrationCode({}, "gopiv", { calStore: onlyTurn });
-    expect(code).toContain(`diffDrive.setWheelCalibration(${CALIBRATION_IMAGE_BASELINE_DIAMETER_MM} * Math.PI / 360)`);
+    expect(code).toContain(`diffDrive.setWheelCalibration(${CALIBRATION_IMAGE_BASELINE_DIAMETER_MM / 10} * 10 * Math.PI / 360)`);
     expect(code).toContain("NOT measured");
     expect(code).toContain("diffDrive.setTrackWidth(11.42)");
     expect(code).toContain("ConfigField.RotationalSlip, 1.008");
@@ -210,7 +210,7 @@ describe("calibrationCode -- fed by the robot's own calshow store, for a session
   it("this session's own local state wins field-by-field: a local wheel measurement, with no local turn data, still fills the turn line from calStore", () => {
     const code = calibrationCode({ wheelDiameterMm: 91.4 }, "gopiv", { calStore: BOTH_STORED });
     // Locally-measured wheel diameter wins outright over calStore's own.
-    expect(code).toContain("diffDrive.setWheelCalibration(91.4 * Math.PI / 360)  // wheel diameter 91.4 mm");
+    expect(code).toContain("diffDrive.setWheelCalibration(9.14 * 10 * Math.PI / 360)  // wheel diameter 9.14 cm");
     // No local turn data at all -- filled from the robot's own stored
     // turn calibration instead of being silently dropped.
     expect(code).toContain("diffDrive.setTrackWidth(11.42)  // track width, cm -- stored on the robot (calshow)");

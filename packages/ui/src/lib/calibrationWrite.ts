@@ -32,13 +32,15 @@
  * a test pinning it, and `CALIBRATION_WIRE_FIELDS` carries each field's
  * unit so a caller cannot quietly reach past it.
  *
- * Wheel diameter needs no conversion (mm both sides) and slip is
+ * Wheel diameter needs no conversion here (`wheelDiameterMm` is kept in
+ * the wire's mm and shown in cm) and slip is
  * dimensionless, but both go through the same builder so that
  * "everything the robot is calibrated by" is one list with one writer.
  */
 import type { WireField } from "@robot-console/protocol";
 import type { CalibrationState, DerivedCalibration } from "./calibration";
-import { deriveCalibration, round } from "./calibration";
+import { deriveCalibration } from "./calibration";
+import { cmToMm, mmToCm } from "./units";
 
 /** A minimal `sendCommand`-shaped function -- matches
  * `useWsActions().sendCommand`'s own signature without importing
@@ -70,17 +72,6 @@ export interface CalibrationWrite {
   value: number;
   unit: string;
   key: CalibrationFieldKey;
-}
-
-/** cm -> mm, rounded to 3 decimals.
- *
- * The rounding is not cosmetic. `12.85 * 10` is `128.49999999999997` in
- * IEEE 754, and `String()` of that is what would go out on the wire --
- * legal, and the firmware's own `lround(x * 1000)` recovers 128500
- * either way, but it puts seventeen digits of float noise in a field a
- * human reads back with `GET` and in every log line that carries it. */
-function cmToMm(cm: number): number {
-  return round(cm * 10, 3);
 }
 
 /**
@@ -168,18 +159,18 @@ export function writeCalibration(
     // value rather than re-derived, so there is one conversion and not
     // two that can drift apart.
     const trackWidthMm = writes.find((write) => write.key === "trackWidth");
-    const trackWidthCm = trackWidthMm ? String(round(trackWidthMm.value / 10, 4)) : "0";
+    const trackWidthCm = trackWidthMm ? String(mmToCm(trackWidthMm.value)) : "0";
     sendCommand(linkId, "RUN", [PERSIST_VERB, of("wheelDiameter"), trackWidthCm, of("rotationalSlip")]);
   }
   return writes;
 }
 
-/** One-line summary for a status line: `wheel_diameter 81.45 mm,
- * track_width 128.5 mm, rotational_slip 1.101`. Empty string when
+/** One-line summary for a status line, lengths in cm: `wheel_diameter
+ * 8.145 cm, track_width 12.85 cm, rotational_slip 1.101`. Empty string when
  * nothing was written, so a caller renders nothing rather than a
  * dangling "Applied —". */
 export function describeCalibrationWrites(writes: CalibrationWrite[]): string {
   return writes
-    .map((write) => `${write.name} ${write.value}${write.unit === "1" ? "" : ` ${write.unit}`}`)
+    .map((write) => `${write.name} ${write.unit === "mm" ? `${mmToCm(write.value)} cm` : write.value}`)
     .join(", ");
 }

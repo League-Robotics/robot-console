@@ -63,6 +63,8 @@
  *     questions.
  */
 
+import { mmToCm } from "./units";
+
 /** The compiled wheel calibration the calibration image runs `cala`
  * with (motion_engine.h's default, 0.7878 mm/deg), as a diameter. */
 export const CALIBRATION_IMAGE_BASELINE_DIAMETER_MM = 90.28;
@@ -269,6 +271,12 @@ export interface CalibrationCodeOptions {
   firmwareProfile?: string | null | undefined;
 }
 
+/** The block takes mm per shaft degree, hence the `* 10` on a diameter
+ * written in cm. */
+function wheelCalibrationCall(diameterMm: number): string {
+  return `diffDrive.setWheelCalibration(${mmToCm(diameterMm)} * 10 * Math.PI / 360)`;
+}
+
 /** The one block of code a student pastes into their program's setup.
  * Empty when nothing is known yet -- neither this session's own wizard
  * runs/typed entries nor (once connected) the robot's own `calshow`
@@ -293,16 +301,16 @@ export function calibrationCode(state: CalibrationState, robotName: string, opti
   //    silently lose to this literal.
   if (state.wheelDiameterMm !== undefined) {
     lines.push(
-      `diffDrive.setWheelCalibration(${state.wheelDiameterMm} * Math.PI / 360)  // wheel diameter ${state.wheelDiameterMm} mm`,
+      `${wheelCalibrationCall(state.wheelDiameterMm)}  // wheel diameter ${mmToCm(state.wheelDiameterMm)} cm`,
     );
   } else if (calStore?.hasWheel) {
     const diameterMm = calibToDiameterMm(calStore.wheelCalib);
     lines.push(
-      `diffDrive.setWheelCalibration(${diameterMm} * Math.PI / 360)  // wheel diameter ${diameterMm} mm -- stored on the robot (calshow)`,
+      `${wheelCalibrationCall(diameterMm)}  // wheel diameter ${mmToCm(diameterMm)} cm -- stored on the robot (calshow)`,
     );
   } else if (calStore !== undefined) {
     lines.push(
-      `diffDrive.setWheelCalibration(${CALIBRATION_IMAGE_BASELINE_DIAMETER_MM} * Math.PI / 360)  // NOT measured -- ${profileLabel} compiled default. Running the wheel calibration replaces this; flashing different firmware whose default differs will silently override this hardcoded line.`,
+      `${wheelCalibrationCall(CALIBRATION_IMAGE_BASELINE_DIAMETER_MM)}  // NOT measured -- ${profileLabel} compiled default. Running the wheel calibration replaces this; flashing different firmware whose default differs will silently override this hardcoded line.`,
     );
   }
 

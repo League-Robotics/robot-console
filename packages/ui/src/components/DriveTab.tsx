@@ -15,7 +15,7 @@
  * showing:
  *
  *  - **Cursor keys** (and WASD): up/down drive at the speed box's
- *    mm/s, left/right turn in place at the turn box's deg/s, a diagonal
+ *    cm/s, left/right turn in place at the turn box's deg/s, a diagonal
  *    arcs with both. Space or Escape stops. Delete/Backspace
  *    removes the selected waypoint. Keys are ignored while a text field
  *    has focus.
@@ -40,6 +40,7 @@ import type { Waypoint, WaypointFormat } from "../lib/waypointCode";
 import { ChartsPanel } from "./ChartsPanel";
 import { DRIVE_TURN_RATE_DEG_S, DriveControls, driveSpeedFrom, turnRateFrom } from "./DriveControls";
 import { turnWheelSpeed, useTrackWidth } from "../hooks/useTrackWidth";
+import { mmToCm } from "../lib/units";
 import { FunctionsPanel } from "./FunctionsPanel";
 import { PathTracePanel } from "./PathTracePanel";
 import { WaypointsPanel } from "./WaypointsPanel";
@@ -175,7 +176,7 @@ export function DriveTab({ link, name, role }: DriveTabProps) {
   const linkOpen = isLinkUsable(link) && sendable;
   const { sendCommand } = useWsActions();
   const engine = useDriveEngine(linkId, linkOpen);
-  const [speedText, setSpeedText] = useState(String(DRIVE_VELOCITY_MM_S));
+  const [speedText, setSpeedText] = useState(String(mmToCm(DRIVE_VELOCITY_MM_S)));
   const speedRef = useRef<number | null>(DRIVE_VELOCITY_MM_S);
   speedRef.current = driveSpeedFrom(speedText);
   const [turnRateText, setTurnRateText] = useState(String(DRIVE_TURN_RATE_DEG_S));
@@ -346,7 +347,7 @@ export function DriveTab({ link, name, role }: DriveTabProps) {
             <p className="drive-tab-aid" data-testid="drive-tab-gamepad">
               <strong>Gamepad:</strong>{" "}
               {gamepadId
-                ? `${gamepadId} — left stick drives with proportional speed.${stick ? ` Wheels ${stick[0]} / ${stick[1]} mm/s.` : ""}`
+                ? `${gamepadId} — left stick drives with proportional speed.${stick ? ` Wheels ${mmToCm(stick[0])} / ${mmToCm(stick[1])} cm/s.` : ""}`
                 : "none detected — plug in a controller and move its stick."}
             </p>
           </div>

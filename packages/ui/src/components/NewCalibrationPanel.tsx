@@ -56,6 +56,7 @@ import {
   type CalibrationState,
 } from "../lib/calibration";
 import { buildCalibrationWrites, describeCalibrationWrites, writeCalibration } from "../lib/calibrationWrite";
+import { mmToCm } from "../lib/units";
 import "./NewCalibrationPanel.css";
 import { deriveCalStoreState } from "./CalibrationStore";
 import {
@@ -451,7 +452,7 @@ export function NewCalibrationPanel({ link, state, onPatch, onStoreChanged }: Ne
             {hasWheels && (
               <span className="new-calibration-stat" data-testid="new-calibration-wheel-stat">
                 {wheelRecords.length} {wheelRecords.length === 1 ? "run" : "runs"} · mean{" "}
-                {round(wheelMean!, 2)} mm{wheelSd !== undefined ? ` · sd ${round(wheelSd, 3)} mm` : ""}
+                {round(mmToCm(wheelMean!), 3)} cm{wheelSd !== undefined ? ` · sd ${mmToCm(wheelSd)} cm` : ""}
               </span>
             )}
           </div>
@@ -552,7 +553,7 @@ export function NewCalibrationPanel({ link, state, onPatch, onStoreChanged }: Ne
 function describeFailure(which: "wheel" | "turn", run: WheelsCalibrationRun | TurnCalibrationRun): string {
   const label = which === "wheel" ? "wheel calibration" : "turn calibration";
   if (run.kind === "failed") {
-    const implied = "implied" in run && run.implied !== undefined ? ` (the run implies a ${run.implied} mm wheel)` : "";
+    const implied = "implied" in run && run.implied !== undefined ? ` (the run implies a ${mmToCm(run.implied)} cm wheel)` : "";
     return `The ${label} failed: ${run.why}${implied}. Nothing was recorded.`;
   }
   if (run.kind === "run-error") {

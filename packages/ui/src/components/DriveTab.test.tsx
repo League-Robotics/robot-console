@@ -227,7 +227,7 @@ describe("DriveTab gamepad", () => {
       vi.advanceTimersByTime(60);
     });
     expect(sent(socket)[0]).toEqual({ type: "send-command", linkId: LINK_ID, verb: "WHEELS_V", fields: [190, 110, 400] });
-    expect(el.querySelector('[data-testid="drive-tab-gamepad"]')?.textContent).toContain("Wheels 190 / 110 mm/s");
+    expect(el.querySelector('[data-testid="drive-tab-gamepad"]')?.textContent).toContain("Wheels 19 / 11 cm/s");
 
     stubGamepad([0, 0]);
     act(() => {

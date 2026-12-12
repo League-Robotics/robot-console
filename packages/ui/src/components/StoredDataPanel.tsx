@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { SnapshotLink } from "@robot-console/host/src/wsMessages.js";
 import { useLinkLog, useSendable, useWsActions } from "../ws/WsProvider";
+import { calibToDiameterMm } from "../lib/calibration";
+import { mmToCm } from "../lib/units";
 import { deriveRobotWifiAddress } from "../lib/wifiAddress";
 import { deriveStoredData, type StoredDataAnswer } from "./StoredData";
 
@@ -24,11 +26,18 @@ function fixed(value: number | undefined, digits: number): string {
   return value === undefined ? "—" : value.toFixed(digits);
 }
 
-function runsText(count: number, mean: number | undefined, lo: number | undefined, hi: number | undefined): string {
+/** The robot stores the wheel as mm of travel per shaft degree. */
+function calibToDiameterCm(calib: number): number;
+function calibToDiameterCm(calib: number | undefined): number | undefined;
+function calibToDiameterCm(calib: number | undefined): number | undefined {
+  return calib === undefined ? undefined : mmToCm(calibToDiameterMm(calib));
+}
+
+function runsText(count: number, mean: number | undefined, lo: number | undefined, hi: number | undefined, unit = ""): string {
   if (count === 0) {
     return "none";
   }
-  const detail = mean !== undefined && lo !== undefined && hi !== undefined ? ` (mean ${mean}, ${lo} to ${hi})` : "";
+  const detail = mean !== undefined && lo !== undefined && hi !== undefined ? ` (mean ${mean}, ${lo} to ${hi}${unit})` : "";
   return `${count}${detail}`;
 }
 
@@ -83,8 +92,8 @@ export function StoredDataPanel({ link }: { link: SnapshotLink }) {
             <table className="diagnostics-table" data-testid="diagnostics-stored-calibration">
               <tbody>
                 <tr>
-                  <th scope="row">Wheel (mm per degree)</th>
-                  <td>{values.hasWheel ? values.wheelCalib : "not stored"}</td>
+                  <th scope="row">Wheel diameter (cm)</th>
+                  <td>{values.hasWheel ? calibToDiameterCm(values.wheelCalib) : "not stored"}</td>
                 </tr>
                 <tr>
                   <th scope="row">Track width (cm)</th>
@@ -110,7 +119,15 @@ export function StoredDataPanel({ link }: { link: SnapshotLink }) {
                   <>
                     <tr>
                       <th scope="row">Wheel runs saved</th>
-                      <td>{runsText(runs.wheelRuns, runs.wheelMean, runs.wheelLo, runs.wheelHi)}</td>
+                      <td>
+                        {runsText(
+                          runs.wheelRuns,
+                          calibToDiameterCm(runs.wheelMean),
+                          calibToDiameterCm(runs.wheelLo),
+                          calibToDiameterCm(runs.wheelHi),
+                          " cm",
+                        )}
+                      </td>
                     </tr>
                     <tr>
                       <th scope="row">Turn runs saved</th>

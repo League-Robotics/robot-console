@@ -22,7 +22,7 @@ describe("programCode", () => {
       "// tigez configuration",
       "diffDrive.setupRadio(55, 114)  // radio channel, group",
       `diffDrive.setupWifi("Busboom_Garage", "${MASKED_PASSWORD}")  // password not known to this computer -- fill it in`,
-      "diffDrive.setWheelCalibration(90.68 * Math.PI / 360)  // wheel diameter 90.68 mm",
+      "diffDrive.setWheelCalibration(9.068 * 10 * Math.PI / 360)  // wheel diameter 9.068 cm",
     ]);
   });
 

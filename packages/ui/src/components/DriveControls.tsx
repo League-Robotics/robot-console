@@ -182,6 +182,7 @@ import { isLinkUsable } from "../deviceDisplay";
 import { useHeldDrive } from "../hooks/useHeldDrive";
 import { turnWheelSpeed, useTrackWidth } from "../hooks/useTrackWidth";
 import { clearEstop } from "../lib/estop";
+import { cmToMm, mmToCm } from "../lib/units";
 import { Icon, StopOctagon, type IconName } from "./Icon";
 import "./DriveControls.css";
 
@@ -273,13 +274,18 @@ function wheelVelocities(direction: DriveDirection, speed: number, turnWheel: nu
   }
 }
 
-/** The held-drive speed the box's text stands for, `[mm/s]`, or `null`
- * when the text is not a positive number. There is no maximum: the robot
+/** The held-drive speed the box's text (cm/s) stands for, `[mm/s]` as
+ * the wire wants it, or `null` when the text is not a positive number. There is no maximum: the robot
  * is asked for exactly what was typed and runs as fast as it can when that
  * is beyond its motors. Nothing is substituted -- an unusable entry drives
  * nothing and the box says so (2026-12-04: a silent fallback to the
  * default made 800 mm/s drive at 150). */
 export function driveSpeedFrom(text: string): number | null {
+  const cmPerS = positiveNumberFrom(text);
+  return cmPerS === null ? null : cmToMm(cmPerS);
+}
+
+function positiveNumberFrom(text: string): number | null {
   const value = Number(text);
   return text.trim() !== "" && Number.isFinite(value) && value > 0 ? value : null;
 }
@@ -287,7 +293,7 @@ export function driveSpeedFrom(text: string): number | null {
 /** The turn rate the turn box's text stands for, `[deg/s]`, or `null`
  * when it is not a positive number. Same rules as {@link driveSpeedFrom}:
  * no maximum, nothing substituted. */
-export const turnRateFrom = driveSpeedFrom;
+export const turnRateFrom = positiveNumberFrom;
 
 /** The `MOVE_X` displacement one nudge of each direction commands, plus
  * the accessible name that describes it. `rotationDeg` is CCW-positive
@@ -305,12 +311,12 @@ const NUDGE_BY_DIRECTION: Record<DriveDirection, NudgeSpec> = {
   forward: {
     distanceMm: NUDGE_DISTANCE_MM,
     rotationDeg: 0,
-    ariaLabel: `Nudge forward ${NUDGE_DISTANCE_MM} mm`,
+    ariaLabel: `Nudge forward ${mmToCm(NUDGE_DISTANCE_MM)} cm`,
   },
   backward: {
     distanceMm: -NUDGE_DISTANCE_MM,
     rotationDeg: 0,
-    ariaLabel: `Nudge backward ${NUDGE_DISTANCE_MM} mm`,
+    ariaLabel: `Nudge backward ${mmToCm(NUDGE_DISTANCE_MM)} cm`,
   },
   left: {
     distanceMm: 0,
@@ -399,7 +405,7 @@ export interface DriveControlsProps {
   link: SnapshotLink;
   /** The owning device's announced role, when known. */
   role?: string | null | undefined;
-  /** The speed box's text, when a parent owns it (the Drive tab's own
+  /** The speed box's text `[cm/s]`, when a parent owns it (the Drive tab's own
    * keyboard and gamepad drive at it too). */
   speedText?: string;
   onSpeedText?: (text: string) => void;
@@ -427,7 +433,7 @@ export function DriveControls({
   const held = useHeldDrive(sendCommand, linkId, linkOpen);
   const [activeDirection, setActiveDirection] = useState<DriveDirection | null>(null);
   const activeRef = useRef<DriveDirection | null>(null);
-  const [localSpeedText, setLocalSpeedText] = useState(String(DRIVE_VELOCITY_MM_S));
+  const [localSpeedText, setLocalSpeedText] = useState(String(mmToCm(DRIVE_VELOCITY_MM_S)));
   const speedText = ownedSpeedText ?? localSpeedText;
   const setSpeedText = onSpeedText ?? setLocalSpeedText;
   const [localTurnRateText, setLocalTurnRateText] = useState(String(DRIVE_TURN_RATE_DEG_S));
@@ -645,7 +651,7 @@ export function DriveControls({
         {turnButton(TURN_180_RIGHT)}
       </div>
       <p className="lg-drive__legend drive-controls-legend">
-        <b>Hold</b> an arrow to drive, release to stop · <b>N</b> nudges {NUDGE_DISTANCE_MM} mm / {NUDGE_ROTATION_DEG}° ·{" "}
+        <b>Hold</b> an arrow to drive, release to stop · <b>N</b> nudges {mmToCm(NUDGE_DISTANCE_MM)} cm / {NUDGE_ROTATION_DEG}° ·{" "}
         <b>Stop</b> doesn&apos;t latch, <b>E-stop</b> does
       </p>
       <div className="drive-controls-speed">
@@ -654,17 +660,17 @@ export function DriveControls({
           id="drive-controls-speed-input"
           data-testid="drive-speed"
           type="number"
-          inputMode="numeric"
+          inputMode="decimal"
           min={0}
-          step={10}
+          step={1}
           value={speedText}
           aria-invalid={driveSpeedFrom(speedText) === null}
           onChange={(event) => setSpeedText(event.target.value)}
         />{" "}
-        mm/s
+        cm/s
         {driveSpeedFrom(speedText) === null && (
           <span className="drive-controls-speed-invalid" role="alert" data-testid="drive-speed-invalid">
-            {" "}Enter a speed in mm/s
+            {" "}Enter a speed in cm/s
           </span>
         )}
         <label htmlFor="drive-controls-turn-input" className="drive-controls-turn-label">

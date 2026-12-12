@@ -253,12 +253,14 @@ describe("DiagnosticsPanel: read stored data", () => {
         "rx",
         '{"ev":"calstore.values","wheel":0.7853,"tw":11.3,"slip":1.177,"has_wheel":1,"has_turn":0,"live_tw":11.3,"live_slip":1.177}',
       ],
+      ["rx", '{"ev":"calstore.runs","wheel_runs":2,"wheel_mean":0.7853,"wheel_lo":0.7851,"wheel_hi":0.7855,"turn_runs":0}'],
       ["rx", "wificred 0 1 Robot_Garage"],
       ["rx", "ack 2 0 none"],
     ]);
 
     const calibration = el.querySelector('[data-testid="diagnostics-stored-calibration"]')?.textContent ?? "";
-    expect(calibration).toContain("0.7853");
+    expect(calibration).toContain("Wheel diameter (cm)8.999");
+    expect(calibration).toContain("2 (mean 8.999, 8.997 to 9.001 cm)");
     expect(calibration).toContain("not stored");
     const wifi = el.querySelector('[data-testid="diagnostics-stored-wifi"]')?.textContent ?? "";
     expect(wifi).toContain("Robot_Garage");

@@ -71,8 +71,8 @@ export function CalibrationHelp({ open, onClose }: CalibrationHelpProps) {
         </p>
         <p>
           Run it more than once if you want a better number. The runs are collected and averaged, and the standard
-          deviation tells you whether to believe them: a few hundredths of a millimetre is a good calibration, a few
-          tenths means something moved.
+          deviation tells you whether to believe them: a few thousandths of a centimetre is a good calibration, a
+          few hundredths means something moved.
         </p>
 
         <h4>2 · Calibrate turns</h4>

@@ -139,7 +139,7 @@ describe("writeCalibration", () => {
 describe("describeCalibrationWrites", () => {
   it("names each field with its wire unit, and leaves slip unitless", () => {
     expect(describeCalibrationWrites(buildCalibrationWrites(FULL))).toBe(
-      "wheel_diameter 81.45 mm, track_width 128.5 mm, rotational_slip 1.101",
+      "wheel_diameter 8.145 cm, track_width 12.85 cm, rotational_slip 1.101",
     );
   });
 

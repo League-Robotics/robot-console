@@ -44,6 +44,7 @@
  * the two numbers are never merged into one.
  */
 import { parsePositiveNumber, round, type CalibrationPatch, type CalibrationState, type DerivedCalibration } from "../lib/calibration";
+import { cmToMm, mmToCm } from "../lib/units";
 import "./CalibrationTable.css";
 
 export type CalibrationTableVariant = "calibration" | "configuration";
@@ -73,16 +74,19 @@ export function CalibrationTable({ variant, state, derived, onPatch }: Calibrati
               id={`${idPrefix}-wheel-diameter`}
               type="number"
               inputMode="decimal"
-              step="0.01"
-              min="1"
+              step="0.001"
+              min="0.1"
               placeholder="not calibrated"
-              value={state.wheelDiameterMm ?? ""}
+              value={state.wheelDiameterMm === undefined ? "" : mmToCm(state.wheelDiameterMm)}
               onChange={(event) => {
-                const value = parsePositiveNumber(event.target.value);
-                onPatch({ wheelDiameterMm: value, wheelDiameterSource: value === undefined ? undefined : "entered" });
+                const cm = parsePositiveNumber(event.target.value);
+                onPatch({
+                  wheelDiameterMm: cm === undefined ? undefined : cmToMm(cm),
+                  wheelDiameterSource: cm === undefined ? undefined : "entered",
+                });
               }}
             />{" "}
-            mm
+            cm
             {variant === "calibration" && state.wheelDiameterSource === "distance-calibration" && (
               <span className="calibration-source"> from distance calibration</span>
             )}

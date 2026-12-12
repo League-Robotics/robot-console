@@ -186,7 +186,7 @@ describe("NetworkSettingsPanel", () => {
       { type: "send-command", linkId: "usb-ROBOT-A", verb: "SET", fields: ["wheel_diameter", "81.45"] },
       { type: "send-command", linkId: "usb-ROBOT-A", verb: "RUN", fields: ["_calsave", "81.45", "0", "0"] },
     ]);
-    expect(el.querySelector('[data-testid="configuration-calibration-written"]')?.textContent).toContain("wheel_diameter 81.45 mm");
+    expect(el.querySelector('[data-testid="configuration-calibration-written"]')?.textContent).toContain("wheel_diameter 8.145 cm");
   });
 
   it("disables Save and Write to robot once the socket closes", () => {

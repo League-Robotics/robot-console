@@ -250,12 +250,12 @@ describe("DriveControls track width (read from the robot when no parent passes i
 describe("DriveControls speed box", () => {
   it("defaults to the drive speed", () => {
     const { el } = mountControls(openLink());
-    expect(el.querySelector<HTMLInputElement>('[data-testid="drive-speed"]')!.value).toBe("150");
+    expect(el.querySelector<HTMLInputElement>('[data-testid="drive-speed"]')!.value).toBe("15");
   });
 
   it("drives at the speed typed in", () => {
     const { el, socket } = mountControls(openLink());
-    setSpeed(el, "250");
+    setSpeed(el, "25");
     const forward = el.querySelector<HTMLButtonElement>('[data-testid="drive-forward"]')!;
     act(() => {
       forward.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -267,7 +267,7 @@ describe("DriveControls speed box", () => {
 
   it("sends any positive speed as typed, with no maximum", () => {
     const { el, socket } = mountControls(openLink());
-    setSpeed(el, "5000");
+    setSpeed(el, "500");
     const forward = el.querySelector<HTMLButtonElement>('[data-testid="drive-forward"]')!;
     act(() => {
       forward.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));

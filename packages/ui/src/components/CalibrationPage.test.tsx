@@ -230,7 +230,7 @@ describe("CalibrationPage", () => {
 
     click(el, '[data-testid="new-calibration-wheels"]');
     rx(socket, WHEELS);
-    expect(el.querySelector<HTMLInputElement>("#calibration-wheel-diameter")!.value).toBe("90.68");
+    expect(el.querySelector<HTMLInputElement>("#calibration-wheel-diameter")!.value).toBe("9.068");
     expect(el.querySelector<HTMLButtonElement>('[data-testid="new-calibration-turns"]')!.disabled).toBe(false);
     expect(el.querySelector('[data-testid="new-calibration-turns-needs-diameter"]')).toBeNull();
     // A wheel run alone is worth writing.
@@ -280,10 +280,10 @@ describe("CalibrationPage", () => {
     rx(socket, '{"ev":"calwheels.result","calib":0.71,"diameter":81.50,"measured":100,"true":90.5,"error":9.5,"was":0.7878}');
     const stat = el.querySelector('[data-testid="new-calibration-wheel-stat"]')?.textContent ?? "";
     expect(stat).toContain("2 runs");
-    expect(stat).toContain("mean 81.45 mm");
+    expect(stat).toContain("mean 8.145 cm");
     // Sample sd of {81.40, 81.50} is 0.0707...
-    expect(stat).toContain("sd 0.071 mm");
-    expect(el.querySelector<HTMLInputElement>("#calibration-wheel-diameter")!.value).toBe("81.45");
+    expect(stat).toContain("sd 0.0071 cm");
+    expect(el.querySelector<HTMLInputElement>("#calibration-wheel-diameter")!.value).toBe("8.145");
   });
 
   it("Done writes the averages to the robot and clears the collection", () => {
@@ -350,7 +350,7 @@ describe("CalibrationPage", () => {
 
   it("a typed wheel diameter is enough to run turns: the diameter is SET on the robot first, then calturn", () => {
     const { el, socket } = mountPage();
-    type(el, "calibration-wheel-diameter", "88.5");
+    type(el, "calibration-wheel-diameter", "8.85");
     click(el, '[data-testid="new-calibration-start"]');
     // With a diameter, the turn is the next thing to press.
     expect(el.querySelector('[data-testid="new-calibration-turns"]')?.classList.contains("new-calibration-next")).toBe(
@@ -396,7 +396,7 @@ describe("CalibrationPage", () => {
 
   it("persists per robot name and Start over clears it", () => {
     const first = mountPage();
-    type(first.el, "calibration-wheel-diameter", "91");
+    type(first.el, "calibration-wheel-diameter", "9.1");
     act(() => {
       root!.unmount();
     });
@@ -405,7 +405,7 @@ describe("CalibrationPage", () => {
     container = null;
 
     const second = mountPage();
-    expect(second.el.querySelector<HTMLInputElement>("#calibration-wheel-diameter")!.value).toBe("91");
+    expect(second.el.querySelector<HTMLInputElement>("#calibration-wheel-diameter")!.value).toBe("9.1");
     click(second.el, '[data-testid="calibration-reset"]');
     expect(second.el.querySelector<HTMLInputElement>("#calibration-wheel-diameter")!.value).toBe("");
     // Ticket 022-001: "Start over" clears `CalibrationState`, not the

@@ -34,8 +34,9 @@
  * **Per-context option list (sprint 023 ticket 004).** This component
  * used to hardcode exactly two release buttons (relay, robot) at every
  * call site. It now takes `allowedFirmware: readonly FirmwareKind[]`
- * and renders one `device-flash-control` block per entry, in the order
- * given, via the shared `renderFirmwareControl` render function below --
+ * and renders one `device-flash-control` block per entry (robot first,
+ * then local hex, then the others smaller, in the order given), via the
+ * shared `renderFirmwareControl` render function below --
  * and `allowLocalHex: boolean` gates the entire "Flash a hex file from
  * disk" section. Both props are required with no default value (see
  * `FlashControlsProps`'s own doc comment for why) so a robot's own
@@ -407,6 +408,13 @@ export function FlashControls({ link, allowedFirmware, allowLocalHex }: FlashCon
 
   const localHexBusy = localHex.phase === "awaiting-ready";
 
+  // Robot firmware is what students flash nearly every time, so when it is
+  // offered alongside others it leads and the rest drop to a compact row
+  // below the local-hex section. Without robot in the list (a relay's or
+  // joystick's own page) there is nothing to demote: everything leads.
+  const leadFirmware = allowedFirmware.includes("robot") ? allowedFirmware.filter((kind) => kind === "robot") : allowedFirmware;
+  const otherFirmware = allowedFirmware.filter((kind) => !leadFirmware.includes(kind));
+
   return (
     <div className="flash-controls">
       {progress ? (
@@ -432,7 +440,7 @@ export function FlashControls({ link, allowedFirmware, allowLocalHex }: FlashCon
       ) : (
         <div className="device-flash-section">
           <div className="device-flash-actions">
-            {allowedFirmware.map((kind) => renderFirmwareControl(kind, firmwareStatus, sendable, flashRelease))}
+            {leadFirmware.map((kind) => renderFirmwareControl(kind, firmwareStatus, sendable, flashRelease))}
           </div>
 
           {allowLocalHex && (
@@ -476,6 +484,12 @@ export function FlashControls({ link, allowedFirmware, allowLocalHex }: FlashCon
                   </button>
                 </>
               )}
+            </div>
+          )}
+
+          {otherFirmware.length > 0 && (
+            <div className="device-flash-other">
+              {otherFirmware.map((kind) => renderFirmwareControl(kind, firmwareStatus, sendable, flashRelease))}
             </div>
           )}
         </div>

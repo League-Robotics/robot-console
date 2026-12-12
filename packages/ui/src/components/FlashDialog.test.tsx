@@ -468,7 +468,7 @@ describe("FlashDialog focus trap", () => {
       trigger(el)?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     const dialogEl = dialog(el)!;
-    const focusable = Array.from(dialogEl.querySelectorAll<HTMLElement>("button, input"));
+    const focusable = Array.from(dialogEl.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])"));
     expect(focusable.length).toBeGreaterThan(1);
     const last = focusable[focusable.length - 1]!;
     const first = focusable[0]!;
@@ -487,7 +487,7 @@ describe("FlashDialog focus trap", () => {
       trigger(el)?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     const dialogEl = dialog(el)!;
-    const focusable = Array.from(dialogEl.querySelectorAll<HTMLElement>("button, input"));
+    const focusable = Array.from(dialogEl.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])"));
     const last = focusable[focusable.length - 1]!;
     const first = focusable[0]!;
     first.focus();

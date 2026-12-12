@@ -644,6 +644,22 @@ describe("FlashControls: allowedFirmware/allowLocalHex (sprint 023 ticket 004)",
     expect(controlKinds(el)).toEqual(["Flash robot firmware", "Flash relay firmware", "Flash joystick firmware"]);
   });
 
+  it("leads with robot, then local hex, then the other firmwares in the compact row, whatever order is given", () => {
+    const { el } = mountFlashControls(baseLink(), {
+      firmwareStatus: firmwareStatusFixture(),
+      allowedFirmware: ["relay", "robot", "joystick"],
+      allowLocalHex: true,
+    });
+    const sections = Array.from(el.querySelector(".device-flash-section")!.children);
+    expect(sections.map((section) => section.className)).toEqual([
+      "device-flash-actions",
+      "device-flash-local",
+      "device-flash-other",
+    ]);
+    expect(controlKinds(sections[0] as HTMLDivElement)).toEqual(["Flash robot firmware"]);
+    expect(controlKinds(sections[2] as HTMLDivElement)).toEqual(["Flash relay firmware", "Flash joystick firmware"]);
+  });
+
   it("renders no device-flash-control blocks at all for an empty allowedFirmware", () => {
     const { el } = mountFlashControls(baseLink(), {
       firmwareStatus: firmwareStatusFixture(),

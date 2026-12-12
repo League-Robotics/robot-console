@@ -114,14 +114,41 @@
   cursor: not-allowed;
 }
 
+/* Relay/joystick firmware when robot firmware leads: smaller and quieter. */
+.device-flash-other {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.device-flash-other .device-flash-control {
+  flex: 1 1 12rem;
+}
+
+.device-flash-other .device-button {
+  height: 28px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.device-flash-other .device-flash-hint,
+.device-flash-other .device-flash-source,
+.device-flash-other .device-flash-detail {
+  font-size: 11px;
+}
+
 .device-button-primary,
-.device-flash-control:only-child .device-button {
+.device-flash-actions > .device-flash-control:only-child .device-button {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
 }
 
 .device-button-primary:hover:not(:disabled),
-.device-flash-control:only-child .device-button:hover:not(:disabled) {
+.device-flash-actions > .device-flash-control:only-child .device-button:hover:not(:disabled) {
   border-color: var(--on-accent);
 }
